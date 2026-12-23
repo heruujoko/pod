@@ -18,18 +18,22 @@ use controllers::echo::EchoController;
 use domain::echo::Upstream;
 use externals::upstream::UpstreamAdapter;
 use generated::api::echo::{EchoServiceGrpcServer, EchoServiceHttpRouter};
-use pod_core::{HealthCheck, Result};
+use pod_core::HealthCheck;
 use service::echo::EchoService;
 use std::sync::Arc;
 use transport::App;
 
-/// Build the service with its real dependencies. Must be called within a Tokio runtime.
-pub fn app(config: &Config) -> Result<App> {
+/// Build the service with its real dependencies. Must be called within a Tokio runtime. Asynchronous
+/// because an attached database is connected to, and may be migrated, here.
+pub async fn app(config: &Config) -> anyhow::Result<App> {
     let service_name = &config.server.service_name;
     let upstream = UpstreamAdapter::new(service_name, &config.upstream)?;
+    // pod:attach:connect
     // Only add checks for dependencies without which no request can be served. An upstream is not
     // one: if it were, its outage would take this service out of rotation too.
-    let checks = Vec::new();
+    let checks: Vec<Arc<dyn HealthCheck>> = vec![
+        // pod:attach:checks
+    ];
     Ok(app_with(service_name, Arc::new(upstream), checks))
 }
 

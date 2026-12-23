@@ -4,10 +4,7 @@ use crate::support::{grpc_request, Running};
 use axum::{extract::Request, http::HeaderMap};
 use pod_core::TransportKind;
 use serde_json::{json, Value};
-use service::{
-    config::{Config, ExternalConfig, ServerConfig},
-    mock_upstream,
-};
+use service::{config::ExternalConfig, externals::upstream::UpstreamAdapter, mock_upstream};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -33,23 +30,16 @@ async fn recorded_upstream() -> (Running, Arc<Mutex<Vec<HeaderMap>>>) {
 }
 
 async fn service_calling(transport: TransportKind, upstream: &Running) -> Running {
-    let any = "127.0.0.1:0".parse().unwrap();
-    let config = Config {
-        server: ServerConfig {
-            service_name: "echo".into(),
-            http_addr: any,
-            grpc_addr: any,
+    let config = ExternalConfig {
+        transport,
+        endpoint: match transport {
+            TransportKind::Http => upstream.http.clone(),
+            TransportKind::Grpc => upstream.grpc.clone(),
         },
-        upstream: ExternalConfig {
-            transport,
-            endpoint: match transport {
-                TransportKind::Http => upstream.http.clone(),
-                TransportKind::Grpc => upstream.grpc.clone(),
-            },
-            timeout: Duration::from_secs(5),
-        },
+        timeout: Duration::from_secs(5),
     };
-    Running::start(service::app(&config).unwrap()).await
+    let adapter = UpstreamAdapter::new("echo", &config).unwrap();
+    Running::start(service::app_with("echo", Arc::new(adapter), Vec::new())).await
 }
 
 #[tokio::test]

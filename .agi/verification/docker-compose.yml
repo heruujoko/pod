@@ -5,7 +5,7 @@
 #
 # `--profile service` adds the service itself, as verify-e2e.sh does.
 
-name: pod-local
+name: pod-service-local
 
 x-image: &image
   image: ${IMAGE:-pod-service:local}
@@ -24,12 +24,16 @@ services:
   service:
     <<: *image
     profiles: ["service"]
-    depends_on: ["mock-upstream"]
+    depends_on:
+      mock-upstream:
+        condition: service_started
+      # pod:attach:compose-depends-on
     environment:
       SERVICE_NAME: service
       # The host is fixed, so that a variable exported in a shell cannot select a remote upstream.
       EXTERNAL_UPSTREAM_TRANSPORT: ${UPSTREAM_TRANSPORT:-grpc}
       EXTERNAL_UPSTREAM_ENDPOINT: http://mock-upstream:${UPSTREAM_CONTAINER_PORT:-50051}
+      # pod:attach:compose-env
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:8080"
       - "127.0.0.1:${GRPC_PORT:-50051}:50051"

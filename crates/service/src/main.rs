@@ -5,16 +5,15 @@ use service::{
     mock_upstream,
     transport::Listeners,
 };
-use std::{process::ExitCode, time::Duration};
+use std::{future::Future, process::ExitCode, time::Duration};
 use tokio::signal::unix::{signal, SignalKind};
-use tokio_util::sync::CancellationToken;
 
 /// How long requests in flight may continue after a stop signal. Shorter than the 10 seconds after
 /// which `docker stop` kills the process.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Parser)]
-#[command(name = "pod-service")]
+#[command(name = env!("CARGO_BIN_NAME"))]
 struct Args {
     #[arg(long, value_enum, default_value_t = Mode::Service)]
     mode: Mode,
@@ -52,11 +51,16 @@ fn main() -> ExitCode {
 }
 
 async fn run(mode: Mode) -> Result<()> {
+    let mut stop = Box::pin(stop_signal().context("installing signal handlers")?);
     let env = |name: &str| std::env::var_os(name);
     let (server, app) = match mode {
         Mode::Service => {
             let config = Config::from_lookup(env)?;
-            let app = service::app(&config).context("building the service")?;
+            // Connecting to a database may take a while, and must not delay a stop signal.
+            let app = tokio::select! {
+                app = service::app(&config) => app.context("building the service")?,
+                () = &mut stop => return Ok(()),
+            };
             (config.server, app)
         }
         Mode::MockUpstream => {
@@ -65,7 +69,11 @@ async fn run(mode: Mode) -> Result<()> {
             (server, app)
         }
     };
-    cancel_on_signal(app.shutdown.clone()).context("installing signal handlers")?;
+    let shutdown = app.shutdown.clone();
+    tokio::spawn(async move {
+        stop.await;
+        shutdown.cancel();
+    });
     let listeners = Listeners::bind(server.http_addr, server.grpc_addr).await?;
     tracing::info!(
         service = server.service_name,
@@ -78,16 +86,15 @@ async fn run(mode: Mode) -> Result<()> {
     Ok(())
 }
 
-fn cancel_on_signal(shutdown: CancellationToken) -> std::io::Result<()> {
+/// Handle stop signals from now on. The future completes when the first one arrives.
+fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    tokio::spawn(async move {
+    Ok(async move {
         tokio::select! {
             _ = terminate.recv() => {}
             _ = interrupt.recv() => {}
         }
         tracing::info!("received a stop signal; draining");
-        shutdown.cancel();
-    });
-    Ok(())
+    })
 }

@@ -2,21 +2,27 @@
 //!
 //! | Variable | Default |
 //! |---|---|
-//! | `SERVICE_NAME` | `pod-service` |
+//! | `SERVICE_NAME` | the name of the binary |
 //! | `HTTP_ADDR` | `0.0.0.0:8080` |
 //! | `GRPC_ADDR` | `0.0.0.0:50051` |
 //! | `EXTERNAL_<NAME>_TRANSPORT` | required: `grpc` or `http` |
 //! | `EXTERNAL_<NAME>_ENDPOINT` | required |
 //! | `EXTERNAL_<NAME>_TIMEOUT_MS` | `3000` |
+// pod:attach:config-docs
 
+// pod:attach:config-imports
 use axum::http::Uri;
 use pod_core::TransportKind;
 use std::{ffi::OsString, fmt, net::SocketAddr, num::NonZeroU32, time::Duration};
 use url::Url;
 
+/// `pod-cli init` changes this together with the name of the binary.
+const DEFAULT_SERVICE_NAME: &str = "pod-service";
+
 pub struct Config {
     pub server: ServerConfig,
     pub upstream: ExternalConfig,
+    // pod:attach:config-fields
 }
 
 /// Settings that both modes of the binary need.
@@ -41,10 +47,12 @@ impl Config {
         // Read everything before giving up on anything, so that all problems are reported at once.
         let server = ServerConfig::read(&mut reader);
         let upstream = ExternalConfig::read(&mut reader, "UPSTREAM");
+        // pod:attach:config-read
         reader.finish(|| {
             Some(Self {
                 server: server?,
                 upstream: upstream?,
+                // pod:attach:config-values
             })
         })
     }
@@ -60,7 +68,7 @@ impl ServerConfig {
     fn read(reader: &mut Reader) -> Option<Self> {
         let service_name = reader.read(
             "SERVICE_NAME",
-            Some("pod-service"),
+            Some(DEFAULT_SERVICE_NAME),
             "non-empty printable ASCII without spaces",
             // It is sent as a header value.
             |value| {
@@ -189,9 +197,11 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    const VALID: [(&str, &str); 2] = [
+    /// Every variable without a default.
+    const VALID: &[(&str, &str)] = &[
         ("EXTERNAL_UPSTREAM_TRANSPORT", "grpc"),
         ("EXTERNAL_UPSTREAM_ENDPOINT", "http://127.0.0.1:50052"),
+        // pod:attach:config-test-env
     ];
 
     /// Parse the valid settings with `overrides` applied.
@@ -208,7 +218,7 @@ mod tests {
     #[test]
     fn defaults_apply() {
         let config = config(&[]).ok().unwrap();
-        assert_eq!(config.server.service_name, "pod-service");
+        assert_eq!(config.server.service_name, DEFAULT_SERVICE_NAME);
         assert_eq!(config.server.http_addr.to_string(), "0.0.0.0:8080");
         assert_eq!(config.server.grpc_addr.to_string(), "0.0.0.0:50051");
         assert_eq!(config.upstream.transport, TransportKind::Grpc);
@@ -302,9 +312,9 @@ mod tests {
     }
 
     #[test]
-    fn the_server_alone_needs_no_external_settings() {
+    fn the_server_alone_needs_no_dependencies() {
         assert!(ServerConfig::from_lookup(|_| None).is_ok());
         let problems = problems(Config::from_lookup(|_| None));
-        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert_eq!(problems.len(), VALID.len(), "{problems:?}");
     }
 }

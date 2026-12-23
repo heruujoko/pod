@@ -1,3 +1,6 @@
+pub mod attach;
+pub mod edits;
+pub mod init;
 pub mod local_env;
 pub mod proto;
 pub mod smoke;

@@ -28,6 +28,7 @@ tower-service = "0.3"
 tower-layer = "0.3"
 tracing = "0.1"
 url = "2"
+# pod:attach:deps
 
 [dev-dependencies]
 pod-cli = { path = "../pod-cli" }

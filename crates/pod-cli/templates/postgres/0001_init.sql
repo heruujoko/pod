@@ -1,0 +1,6 @@
+-- Intentionally empty. Create the first table in `0002_<name>.sql`.
+--
+-- The service applies the files in this directory at startup, in numeric order and each in its own
+-- transaction. Never edit one that was applied anywhere: its checksum is recorded, and the service
+-- refuses to start if it changed. Older instances keep running during a rollout, so every migration
+-- must be compatible with the previous release.

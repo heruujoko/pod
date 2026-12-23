@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the image and verify the service in real containers, over both external transports.
 #
-# Needs Docker and four free ports on 127.0.0.1, which can be changed through HTTP_PORT (8080),
-# GRPC_PORT (50051), UPSTREAM_HTTP_PORT (8081), and UPSTREAM_GRPC_PORT (50052).
+# Needs Docker and the free ports on 127.0.0.1 that are listed below, which can be changed through the
+# variables of the same name.
 # Removes the containers, network, and image tag that it created on any exit.
 set -euo pipefail
 
@@ -15,11 +15,13 @@ fi
 
 export HTTP_PORT="${HTTP_PORT:-8080}" GRPC_PORT="${GRPC_PORT:-50051}"
 export UPSTREAM_HTTP_PORT="${UPSTREAM_HTTP_PORT:-8081}" UPSTREAM_GRPC_PORT="${UPSTREAM_GRPC_PORT:-50052}"
+ports=(HTTP_PORT GRPC_PORT UPSTREAM_HTTP_PORT UPSTREAM_GRPC_PORT)
+# pod:attach:e2e-ports
 
 # Unique, so that teardown cannot touch another run or another service made from this template.
 nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') || { echo "failed to generate project name" >&2; exit 1; }
 [[ "$nonce" =~ ^[0-9a-f]{32}$ ]] || { echo "invalid project name entropy" >&2; exit 1; }
-project="pod-e2e-$$-$nonce"
+project="pod-service-e2e-$$-$nonce"
 export IMAGE="$project:local"
 
 STOP_TIMEOUT=10  # After this many seconds, `docker stop` kills the container.
@@ -217,7 +219,7 @@ docker info >/dev/null || fail "Docker is not running"
 docker compose version >/dev/null
 
 check "the ports are free"
-for name in HTTP_PORT GRPC_PORT UPSTREAM_HTTP_PORT UPSTREAM_GRPC_PORT; do
+for name in "${ports[@]}"; do
   port=${!name}
   [[ "$port" =~ ^[0-9]+$ ]] || fail "$name must be a port number"
   if port_is_taken "$port"; then

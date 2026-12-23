@@ -1,4 +1,4 @@
-//! The real `pod-service` process: configuration, both modes, and signals.
+//! The real process: configuration, both modes, and signals.
 
 use serde_json::{json, Value};
 use std::{
@@ -11,10 +11,11 @@ use tokio::{
     time::timeout,
 };
 
+const BINARY: &str = env!("CARGO_BIN_EXE_pod-service");
 const PATIENCE: Duration = Duration::from_secs(20);
 
 fn command(mode: &str, env: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_pod-service"));
+    let mut command = Command::new(BINARY);
     command
         .args(["--mode", mode])
         .env_clear()
@@ -68,6 +69,18 @@ impl Process {
 }
 
 #[tokio::test]
+async fn the_mock_upstream_stops_on_either_signal() {
+    for signal in ["-TERM", "-INT"] {
+        let mock = Process::start("mock-upstream", &[]).await;
+        let response = reqwest::get(format!("{}/readyz", mock.http)).await;
+        assert_eq!(response.unwrap().status(), 200);
+        let (status, logs) = mock.stop(signal).await;
+        assert!(status.success(), "{status}: {logs}");
+    }
+}
+
+// pod:attach:binary-test-needs
+#[tokio::test]
 async fn both_modes_serve_and_stop_on_signals() {
     // The mock needs no EXTERNAL_* settings.
     let mock = Process::start("mock-upstream", &[("SERVICE_NAME", "mock")]).await;
@@ -80,6 +93,7 @@ async fn both_modes_serve_and_stop_on_signals() {
                 ("SERVICE_NAME", "echo"),
                 ("EXTERNAL_UPSTREAM_TRANSPORT", transport),
                 ("EXTERNAL_UPSTREAM_ENDPOINT", endpoint),
+                // pod:attach:binary-test-env
             ],
         )
         .await;
@@ -104,8 +118,8 @@ async fn both_modes_serve_and_stop_on_signals() {
     assert!(logs.contains(r#""request_id":"r-1""#), "{logs}");
 }
 
-async fn fails_to_start(env: &[(&str, &str)]) -> String {
-    let output = command("service", env).output();
+async fn fails_to_start(mode: &str, env: &[(&str, &str)]) -> String {
+    let output = command(mode, env).output();
     let output = timeout(PATIENCE, output).await.unwrap().unwrap();
     assert!(!output.status.success());
     String::from_utf8(output.stdout).unwrap()
@@ -113,11 +127,14 @@ async fn fails_to_start(env: &[(&str, &str)]) -> String {
 
 #[tokio::test]
 async fn invalid_configuration_is_reported_without_values() {
-    let logs = fails_to_start(&[
-        ("HTTP_ADDR", "nowhere"),
-        ("EXTERNAL_UPSTREAM_TRANSPORT", "carrier-pigeon"),
-        ("EXTERNAL_UPSTREAM_ENDPOINT", "ftp://user:hunter2@host"),
-    ])
+    let logs = fails_to_start(
+        "service",
+        &[
+            ("HTTP_ADDR", "nowhere"),
+            ("EXTERNAL_UPSTREAM_TRANSPORT", "carrier-pigeon"),
+            ("EXTERNAL_UPSTREAM_ENDPOINT", "ftp://user:hunter2@host"),
+        ],
+    )
     .await;
     for name in [
         "HTTP_ADDR",
@@ -133,12 +150,8 @@ async fn invalid_configuration_is_reported_without_values() {
 async fn an_address_in_use_stops_the_process() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = taken.local_addr().unwrap().to_string();
-    let logs = fails_to_start(&[
-        ("GRPC_ADDR", &address),
-        ("EXTERNAL_UPSTREAM_TRANSPORT", "http"),
-        ("EXTERNAL_UPSTREAM_ENDPOINT", "http://127.0.0.1:9"),
-    ])
-    .await;
+    // The mock, because the service would first connect to an attached database.
+    let logs = fails_to_start("mock-upstream", &[("GRPC_ADDR", &address)]).await;
     assert!(logs.contains("GRPC_ADDR"), "{logs}");
     assert!(!logs.contains("listening"), "{logs}");
 }
