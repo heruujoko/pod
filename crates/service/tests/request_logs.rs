@@ -1,12 +1,16 @@
 //! Generated handlers must log the route template and error causes, but no request values.
 
-use pod_core::{AppError, RequestLayer, RequestMeta, Result, TransportKind};
-use service::generated::api::echo::*;
+use pod_core::{AppError, HealthCheck, RequestLayer, RequestMeta, Result, TransportKind};
+use service::{
+    domain::echo::{ObservedMeta, Upstream},
+    generated::api::echo::*,
+};
 use std::{
     io::{self, Write},
     sync::{Arc, Mutex},
 };
 use tokio_stream::wrappers::TcpListenerStream;
+use tower::ServiceExt;
 
 #[derive(Clone, Default)]
 struct Capture(Arc<Mutex<Vec<u8>>>);
@@ -86,4 +90,103 @@ async fn handlers_log_route_template_and_causes() {
         assert!(line.contains(operation), "{line}");
     }
     assert!(!logs.contains("private-value"), "{logs}");
+}
+
+#[async_trait::async_trait]
+impl HealthCheck for Failing {
+    fn name(&self) -> &str {
+        "database"
+    }
+    async fn check(&self) -> Result<()> {
+        Err(AppError::internal(io::Error::other("root cause")))
+    }
+}
+
+#[async_trait::async_trait]
+impl Upstream for Failing {
+    async fn inspect(&self, _: &RequestMeta) -> Result<ObservedMeta> {
+        unreachable!()
+    }
+}
+
+struct Hanging;
+
+#[async_trait::async_trait]
+impl Upstream for Hanging {
+    async fn inspect(&self, _: &RequestMeta) -> Result<ObservedMeta> {
+        std::future::pending().await
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn grpc_deadline_returns_request_id_and_logs_status() {
+    use service::transport::Listeners;
+    let capture = Capture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let app = service::app_with("echo", Arc::new(Hanging), vec![]);
+    let shutdown = app.shutdown.clone();
+    let address = "127.0.0.1:0".parse().unwrap();
+    let listeners = Listeners::bind(address, address).await.unwrap();
+    let endpoint = format!("http://{}", listeners.grpc_addr().unwrap());
+    let server = tokio::spawn(app.serve(listeners, std::time::Duration::from_secs(1)));
+    let client = reqwest::Client::builder()
+        .http2_prior_knowledge()
+        .build()
+        .unwrap();
+    for i in 0..20 {
+        let id = format!("deadline-{i}");
+        let response = client
+            .post(format!("{endpoint}/pod.api.echo.v1.EchoService/Echo"))
+            .header("content-type", "application/grpc")
+            .header("te", "trailers")
+            .header("grpc-timeout", "5m")
+            .header("x-request-id", &id)
+            .body(vec![0, 0, 0, 0, 6, 10, 2, b'h', b'i', 16, 1])
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.headers()["grpc-status"], "4");
+        assert_eq!(response.headers()["x-request-id"], id.as_str());
+        let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            logs.lines().any(|line| line.contains(&id)
+                && line.contains("request completed")
+                && line.contains("\"status\":\"4\"")),
+            "{logs}"
+        );
+    }
+    shutdown.cancel();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_readiness_checks_log_their_name_and_cause() {
+    let capture = Capture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let app = service::app_with("echo", Arc::new(Failing), vec![Arc::new(Failing)]);
+    let request = axum::http::Request::get("/readyz")
+        .header("x-request-id", "ready-1")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    app.http.oneshot(request).await.unwrap();
+
+    let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    let line = logs
+        .lines()
+        .find(|line| line.contains("root cause"))
+        .unwrap_or_else(|| panic!("no cause in: {logs}"));
+    for expected in ["database", "ready-1", "GET /readyz"] {
+        assert!(line.contains(expected), "missing `{expected}` in: {line}");
+    }
 }

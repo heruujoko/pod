@@ -15,6 +15,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{transport::Channel, Code};
+use tower::ServiceExt;
 
 const ERRORS: [(ErrorKind, StatusCode, Code, &str); 10] = [
     (
@@ -244,7 +245,11 @@ async fn every_error_family_maps_to_http_and_grpc() {
 
 #[tokio::test]
 async fn http_rejections_use_the_error_envelope() {
-    let endpoint = echo_http().await;
+    // Called without a connection. Over one, the server may reset it after rejecting a large body
+    // that is still being sent, and the client would then sometimes not see the response.
+    let app = EchoServiceHttpRouter::router(Arc::new(Echo))
+        .layer(RequestLayer::new(TransportKind::Http, "echo"));
+    let endpoint = "http://echo";
     let client = Client::new();
     let post = || client.post(format!("{endpoint}/v1/echo"));
     let json = |body: String| post().header(CONTENT_TYPE, "application/json").body(body);
@@ -265,15 +270,18 @@ async fn http_rejections_use_the_error_envelope() {
         ("bad query value", get("x?forwardUpstream=maybe")),
         ("bad path encoding", get("%FF")),
     ] {
-        let response = request.header("x-request-id", "r-4").send().await.unwrap();
+        let request = request.header("x-request-id", "r-4").build().unwrap();
+        let request = axum::http::Request::<reqwest::Body>::try_from(request).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{case}");
         assert_eq!(
             response.headers()[CONTENT_TYPE],
             "application/json",
             "{case}"
         );
-        assert_request_id(&response, "r-4");
-        let envelope: ErrorEnvelope = response.json().await.unwrap();
+        assert_eq!(response.headers()["x-request-id"], "r-4", "{case}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX);
+        let envelope: ErrorEnvelope = serde_json::from_slice(&body.await.unwrap()).unwrap();
         assert_eq!(envelope.error.code, "INVALID_ARGUMENT", "{case}");
         assert_eq!(envelope.error.request_id, "r-4", "{case}");
         assert!(!envelope.error.message.is_empty(), "{case}");

@@ -1,0 +1,310 @@
+//! Typed settings read from the environment.
+//!
+//! | Variable | Default |
+//! |---|---|
+//! | `SERVICE_NAME` | `pod-service` |
+//! | `HTTP_ADDR` | `0.0.0.0:8080` |
+//! | `GRPC_ADDR` | `0.0.0.0:50051` |
+//! | `EXTERNAL_<NAME>_TRANSPORT` | required: `grpc` or `http` |
+//! | `EXTERNAL_<NAME>_ENDPOINT` | required |
+//! | `EXTERNAL_<NAME>_TIMEOUT_MS` | `3000` |
+
+use axum::http::Uri;
+use pod_core::TransportKind;
+use std::{ffi::OsString, fmt, net::SocketAddr, num::NonZeroU32, time::Duration};
+use url::Url;
+
+pub struct Config {
+    pub server: ServerConfig,
+    pub upstream: ExternalConfig,
+}
+
+/// Settings that both modes of the binary need.
+pub struct ServerConfig {
+    /// Identifies this service in logs, and to upstreams as `x-caller-service`.
+    pub service_name: String,
+    pub http_addr: SocketAddr,
+    pub grpc_addr: SocketAddr,
+}
+
+/// Settings of one outgoing dependency. Not `Debug`, because the endpoint may carry credentials.
+pub struct ExternalConfig {
+    pub transport: TransportKind,
+    pub endpoint: String,
+    pub timeout: Duration,
+}
+
+impl Config {
+    /// Read the settings through `lookup`, which returns the value of an environment variable.
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, ConfigError> {
+        let mut reader = Reader::new(&lookup);
+        // Read everything before giving up on anything, so that all problems are reported at once.
+        let server = ServerConfig::read(&mut reader);
+        let upstream = ExternalConfig::read(&mut reader, "UPSTREAM");
+        reader.finish(|| {
+            Some(Self {
+                server: server?,
+                upstream: upstream?,
+            })
+        })
+    }
+}
+
+impl ServerConfig {
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, ConfigError> {
+        let mut reader = Reader::new(&lookup);
+        let server = Self::read(&mut reader);
+        reader.finish(|| server)
+    }
+
+    fn read(reader: &mut Reader) -> Option<Self> {
+        let service_name = reader.read(
+            "SERVICE_NAME",
+            Some("pod-service"),
+            "non-empty printable ASCII without spaces",
+            // It is sent as a header value.
+            |value| {
+                let valid = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_graphic());
+                valid.then(|| value.to_owned())
+            },
+        );
+        let address = "an IP address and port, such as 127.0.0.1:8080";
+        let parse = |value: &str| value.parse().ok();
+        let http_addr = reader.read("HTTP_ADDR", Some("0.0.0.0:8080"), address, parse);
+        let grpc_addr = reader.read("GRPC_ADDR", Some("0.0.0.0:50051"), address, parse);
+        Some(Self {
+            service_name: service_name?,
+            http_addr: http_addr?,
+            grpc_addr: grpc_addr?,
+        })
+    }
+}
+
+impl ExternalConfig {
+    /// Read the `EXTERNAL_<name>_*` variables.
+    fn read(reader: &mut Reader, name: &str) -> Option<Self> {
+        let transport = reader.read(
+            &format!("EXTERNAL_{name}_TRANSPORT"),
+            None,
+            "`grpc` or `http`",
+            |value| match value {
+                "grpc" => Some(TransportKind::Grpc),
+                "http" => Some(TransportKind::Http),
+                _ => None,
+            },
+        );
+        let endpoint = reader.read(
+            &format!("EXTERNAL_{name}_ENDPOINT"),
+            None,
+            "an http or https URL without a query or fragment",
+            |value| is_endpoint(value).then(|| value.to_owned()),
+        );
+        let timeout = reader.read(
+            &format!("EXTERNAL_{name}_TIMEOUT_MS"),
+            Some("3000"),
+            "a whole number of milliseconds from 1 to 4294967295",
+            |value| value.parse::<NonZeroU32>().ok(),
+        );
+        Some(Self {
+            transport: transport?,
+            endpoint: endpoint?,
+            timeout: Duration::from_millis(timeout?.get().into()),
+        })
+    }
+}
+
+fn is_endpoint(value: &str) -> bool {
+    // The HTTP client parses endpoints as `Url` and the gRPC client as `Uri`. Each accepts values
+    // that the other rejects.
+    value
+        .parse::<Uri>()
+        .is_ok_and(|uri| uri.scheme().is_some() && uri.host().is_some_and(|host| !host.is_empty()))
+        && Url::parse(value).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.query().is_none()
+                && url.fragment().is_none()
+        })
+}
+
+/// Lists every missing or invalid variable. Values are left out, because they may be secret.
+#[derive(Debug)]
+pub struct ConfigError {
+    problems: Vec<String>,
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid configuration: {}", self.problems.join("; "))
+    }
+}
+
+impl std::error::Error for ConfigError {}
+
+/// Reads variables and collects the problems found on the way.
+struct Reader<'a> {
+    lookup: &'a dyn Fn(&str) -> Option<OsString>,
+    problems: Vec<String>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(lookup: &'a dyn Fn(&str) -> Option<OsString>) -> Self {
+        Self {
+            lookup,
+            problems: Vec::new(),
+        }
+    }
+
+    /// Read one variable. `expected` completes the sentence "`name` must be ...".
+    fn read<T>(
+        &mut self,
+        name: &str,
+        default: Option<&str>,
+        expected: &str,
+        parse: impl FnOnce(&str) -> Option<T>,
+    ) -> Option<T> {
+        let value = (self.lookup)(name).or_else(|| default.map(OsString::from));
+        let parsed = value.as_ref().and_then(|value| parse(value.to_str()?));
+        if parsed.is_none() {
+            let state = if value.is_some() {
+                ""
+            } else {
+                "is not set and "
+            };
+            self.problems
+                .push(format!("{name} {state}must be {expected}"));
+        }
+        parsed
+    }
+
+    /// `config` returns `None` only if a variable it needs was reported as a problem.
+    fn finish<T>(self, config: impl FnOnce() -> Option<T>) -> Result<T, ConfigError> {
+        config().ok_or(ConfigError {
+            problems: self.problems,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    const VALID: [(&str, &str); 2] = [
+        ("EXTERNAL_UPSTREAM_TRANSPORT", "grpc"),
+        ("EXTERNAL_UPSTREAM_ENDPOINT", "http://127.0.0.1:50052"),
+    ];
+
+    /// Parse the valid settings with `overrides` applied.
+    fn config(overrides: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        let env: HashMap<_, _> = VALID.iter().chain(overrides).copied().collect();
+        Config::from_lookup(|name| env.get(name).map(OsString::from))
+    }
+
+    #[track_caller]
+    fn problems(result: Result<Config, ConfigError>) -> Vec<String> {
+        result.err().expect("must be rejected").problems
+    }
+
+    #[test]
+    fn defaults_apply() {
+        let config = config(&[]).ok().unwrap();
+        assert_eq!(config.server.service_name, "pod-service");
+        assert_eq!(config.server.http_addr.to_string(), "0.0.0.0:8080");
+        assert_eq!(config.server.grpc_addr.to_string(), "0.0.0.0:50051");
+        assert_eq!(config.upstream.transport, TransportKind::Grpc);
+        assert_eq!(config.upstream.endpoint, "http://127.0.0.1:50052");
+        assert_eq!(config.upstream.timeout, Duration::from_secs(3));
+    }
+
+    #[test]
+    fn every_setting_can_be_changed() {
+        let config = config(&[
+            ("SERVICE_NAME", "billing"),
+            ("HTTP_ADDR", "127.0.0.1:1"),
+            ("GRPC_ADDR", "[::1]:2"),
+            ("EXTERNAL_UPSTREAM_TRANSPORT", "http"),
+            ("EXTERNAL_UPSTREAM_ENDPOINT", "https://user:pw@host/base"),
+            ("EXTERNAL_UPSTREAM_TIMEOUT_MS", "250"),
+        ])
+        .ok()
+        .unwrap();
+        assert_eq!(config.server.service_name, "billing");
+        assert_eq!(config.server.http_addr.to_string(), "127.0.0.1:1");
+        assert_eq!(config.server.grpc_addr.to_string(), "[::1]:2");
+        assert_eq!(config.upstream.transport, TransportKind::Http);
+        assert_eq!(config.upstream.endpoint, "https://user:pw@host/base");
+        assert_eq!(config.upstream.timeout, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn each_invalid_value_is_rejected() {
+        for (name, values) in [
+            ("SERVICE_NAME", &["", "two words", "é", "a\nb"][..]),
+            ("HTTP_ADDR", &["", "8080", "localhost:8080"]),
+            ("GRPC_ADDR", &["127.0.0.1", "127.0.0.1:99999"]),
+            ("EXTERNAL_UPSTREAM_TRANSPORT", &["", "GRPC", "tcp"]),
+            (
+                "EXTERNAL_UPSTREAM_ENDPOINT",
+                &[
+                    "",
+                    "host:80",
+                    "ftp://host",
+                    "http://",
+                    "http:127.0.0.1",
+                    "http:/host",
+                    "http:///host",
+                    "http://host/?q=1",
+                    "http://host/#f",
+                    "http://ho st",
+                ],
+            ),
+            (
+                "EXTERNAL_UPSTREAM_TIMEOUT_MS",
+                &["", "0", "-1", "1.5", "3s", "4294967296"],
+            ),
+        ] {
+            for value in values {
+                let problems = problems(config(&[(name, value)]));
+                assert_eq!(problems.len(), 1, "{name}={value}: {problems:?}");
+                let expected = format!("{name} must be ");
+                assert!(problems[0].starts_with(&expected), "{problems:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn all_problems_are_reported_at_once_without_values() {
+        let env = HashMap::from([
+            ("SERVICE_NAME", ""),
+            ("HTTP_ADDR", "hunter2"),
+            ("GRPC_ADDR", "hunter2"),
+            ("EXTERNAL_UPSTREAM_ENDPOINT", "ftp://user:hunter2@host"),
+            ("EXTERNAL_UPSTREAM_TIMEOUT_MS", "hunter2"),
+        ]);
+        let result = Config::from_lookup(|name| env.get(name).map(OsString::from));
+        let message = result.err().unwrap().to_string();
+        for name in env.keys() {
+            assert!(message.contains(name), "missing {name} in: {message}");
+        }
+        assert!(message.contains("EXTERNAL_UPSTREAM_TRANSPORT is not set"));
+        assert!(!message.contains("hunter2"), "{message}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn values_that_are_not_utf8_are_rejected() {
+        use std::os::unix::ffi::OsStringExt;
+        let result = ServerConfig::from_lookup(|name| {
+            (name == "SERVICE_NAME").then(|| OsString::from_vec(vec![0xff]))
+        });
+        let error = result.err().unwrap().to_string();
+        assert!(error.contains("SERVICE_NAME must be"), "{error}");
+    }
+
+    #[test]
+    fn the_server_alone_needs_no_external_settings() {
+        assert!(ServerConfig::from_lookup(|_| None).is_ok());
+        let problems = problems(Config::from_lookup(|_| None));
+        assert_eq!(problems.len(), 2, "{problems:?}");
+    }
+}

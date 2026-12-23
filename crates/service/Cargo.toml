@@ -4,20 +4,36 @@ version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 
+[[bin]]
+name = "pod-service"
+path = "src/main.rs"
+
 [dependencies]
+anyhow = "1"
 async-trait = "0.1"
 axum = "0.8"
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
 pod-core = { path = "../pod-core" }
 prost = "0.14"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio-util = "0.7"
 tonic = "0.14"
+tonic-health = "0.14"
 tonic-prost = "0.14"
+tonic-reflection = "0.14"
+tower-service = "0.3"
+tower-layer = "0.3"
+tracing = "0.1"
+url = "2"
 
 [dev-dependencies]
 pod-cli = { path = "../pod-cli" }
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
-serde_json = "1"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+proc-macro2 = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "http2"] }
+tokio = { version = "1", features = ["io-util", "process", "test-util"] }
 tokio-stream = { version = "0.1", features = ["net"] }
-tracing = "0.1"
+tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { version = "0.3", features = ["json"] }

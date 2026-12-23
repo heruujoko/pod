@@ -1,3 +1,48 @@
+//! A request passes through `transport`, `controllers`, and `service`. `domain` holds the business
+//! types and the port traits that `externals` and `persistence` implement.
+
+pub mod config;
+pub mod controllers;
+pub mod domain;
+pub mod externals;
 /// Output of `pod-cli proto gen`. Skipped by rustfmt so that its version cannot cause drift.
 #[rustfmt::skip]
 pub mod generated;
+pub mod mock_upstream;
+pub mod persistence;
+pub mod service;
+pub mod transport;
+
+use config::Config;
+use controllers::echo::EchoController;
+use domain::echo::Upstream;
+use externals::upstream::UpstreamAdapter;
+use generated::api::echo::{EchoServiceGrpcServer, EchoServiceHttpRouter};
+use pod_core::{HealthCheck, Result};
+use service::echo::EchoService;
+use std::sync::Arc;
+use transport::App;
+
+/// Build the service with its real dependencies. Must be called within a Tokio runtime.
+pub fn app(config: &Config) -> Result<App> {
+    let service_name = &config.server.service_name;
+    let upstream = UpstreamAdapter::new(service_name, &config.upstream)?;
+    // Only add checks for dependencies without which no request can be served. An upstream is not
+    // one: if it were, its outage would take this service out of rotation too.
+    let checks = Vec::new();
+    Ok(app_with(service_name, Arc::new(upstream), checks))
+}
+
+/// Build the service with the given dependencies, which tests replace with fakes.
+pub fn app_with(
+    service_name: &str,
+    upstream: Arc<dyn Upstream>,
+    checks: Vec<Arc<dyn HealthCheck>>,
+) -> App {
+    let echo = Arc::new(EchoController::new(EchoService::new(upstream)));
+    App::builder(service_name)
+        .http(EchoServiceHttpRouter::router(echo.clone()))
+        .grpc(EchoServiceGrpcServer::new(echo).into_service())
+        .health_checks(checks)
+        .build()
+}
