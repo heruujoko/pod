@@ -27,6 +27,11 @@ impl Readiness {
         }
     }
 
+    /// Whether readiness depends on anything but shutdown.
+    pub fn has_checks(&self) -> bool {
+        !self.checks.is_empty()
+    }
+
     pub async fn check(&self) -> Result<(), NotReady> {
         if self.shutdown.is_cancelled() {
             return Err(NotReady::ShuttingDown);

@@ -25,6 +25,7 @@ pub struct App {
     pub grpc: Routes,
     /// Cancelling this stops both servers gracefully.
     pub shutdown: CancellationToken,
+    readiness: Readiness,
     grpc_health: HealthReporter,
     grpc_services: Vec<&'static str>,
     service_name: String,
@@ -74,7 +75,7 @@ impl AppBuilder {
         self
     }
 
-    /// Set the checks that must pass for `/readyz` to succeed.
+    /// Set the checks that must pass for `/readyz` to succeed and gRPC health to report `SERVING`.
     pub fn health_checks(mut self, checks: Vec<Arc<dyn HealthCheck>>) -> Self {
         self.checks = checks;
         self
@@ -106,9 +107,10 @@ impl AppBuilder {
             .into_axum_router();
 
         App {
-            http: http::complete(self.http, readiness).layer(layer(TransportKind::Http)),
+            http: http::complete(self.http, readiness.clone()).layer(layer(TransportKind::Http)),
             grpc: Routes::from(grpc),
             shutdown,
+            readiness,
             grpc_health,
             grpc_services: self.grpc_services,
             service_name: self.service_name,

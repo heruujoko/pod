@@ -3,11 +3,20 @@
 use super::App;
 use anyhow::{anyhow, Context, Result};
 use pod_core::{RequestLayer, TransportKind};
-use std::{future::Future, net::SocketAddr, sync::Mutex, time::Duration};
+use std::{
+    future::{pending, Future},
+    net::SocketAddr,
+    sync::Mutex,
+    time::Duration,
+};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::{server::TcpIncoming, Server};
 use tonic_health::ServingStatus;
+
+/// How often the checks run to update gRPC health, which, unlike `/readyz`, is pushed to watchers and
+/// so cannot run them on request.
+const HEALTH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Both sockets. Binding them together means that neither server starts if one address is taken.
 pub struct Listeners {
@@ -47,6 +56,7 @@ impl App {
             http,
             grpc,
             shutdown,
+            readiness,
             grpc_health,
             grpc_services,
             service_name,
@@ -61,7 +71,30 @@ impl App {
                 }
             }
         };
-        set_health(ServingStatus::Serving).await;
+        // With checks, not serving until they first pass.
+        set_health(if readiness.has_checks() {
+            ServingStatus::NotServing
+        } else {
+            ServingStatus::Serving
+        })
+        .await;
+        let follow_readiness = async {
+            if !readiness.has_checks() {
+                pending::<()>().await;
+            }
+            let mut previous = ServingStatus::NotServing;
+            loop {
+                let status = match readiness.check().await {
+                    Ok(()) => ServingStatus::Serving,
+                    Err(_) => ServingStatus::NotServing,
+                };
+                if status != previous {
+                    set_health(status).await;
+                    previous = status;
+                }
+                tokio::time::sleep(HEALTH_INTERVAL).await;
+            }
+        };
 
         let http = axum::serve(listeners.http, http)
             .with_graceful_shutdown(shutdown.clone().cancelled_owned());
@@ -74,7 +107,11 @@ impl App {
                 shutdown.clone().cancelled_owned(),
             );
         let drain_deadline = async {
-            shutdown.cancelled().await;
+            // Ends the checks before the final status, so that a late one cannot replace it.
+            tokio::select! {
+                () = shutdown.cancelled() => {}
+                () = follow_readiness => {}
+            }
             set_health(ServingStatus::NotServing).await;
             tokio::time::sleep(drain_timeout).await;
         };
@@ -127,7 +164,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{future::pending, io};
+    use std::io;
 
     async fn fails() -> io::Result<()> {
         Err(io::Error::other("broken"))
