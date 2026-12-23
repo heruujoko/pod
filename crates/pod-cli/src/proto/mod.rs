@@ -5,6 +5,7 @@ mod render;
 mod service;
 
 use anyhow::{bail, ensure, Context, Result};
+use prost_reflect::DescriptorPool;
 use std::{
     collections::BTreeMap,
     fmt, fs, io,
@@ -37,6 +38,11 @@ impl fmt::Display for Drift {
 /// Validate every contract in `proto_dir` and render the generated files in memory.
 pub fn render(proto_dir: &Path) -> Result<Files> {
     render::render(contract::load(proto_dir)?)
+}
+
+/// Load the descriptors of every contract in `proto_dir` and of the files they import.
+pub fn descriptors(proto_dir: &Path) -> Result<DescriptorPool> {
+    contract::descriptors(proto_dir).map(|(_, pool)| pool)
 }
 
 /// Compare generated files with the contents of `dir`.

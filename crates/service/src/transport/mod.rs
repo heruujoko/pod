@@ -21,7 +21,7 @@ use tower_service::Service;
 pub struct App {
     /// The complete HTTP application, which tests can call without a network.
     pub http: Router,
-    /// The complete gRPC application.
+    /// The gRPC services. `serve` adds the request and deadline layers.
     pub grpc: Routes,
     /// Cancelling this stops both servers gracefully.
     pub shutdown: CancellationToken,

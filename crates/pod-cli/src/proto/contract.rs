@@ -104,7 +104,9 @@ pub fn rust_name(name: &str) -> String {
         .collect::<String>()
 }
 
-pub fn load(proto_dir: &Path) -> Result<Vec<Contract>> {
+/// Compile the contracts without validating them. Returns the name of each contract file with the
+/// descriptors of all files.
+pub fn descriptors(proto_dir: &Path) -> Result<(Vec<(Side, String)>, DescriptorPool)> {
     let mut names = Vec::new();
     for side in [Side::Incoming, Side::Outgoing] {
         for path in list_files(&proto_dir.join(side.dir()))? {
@@ -126,8 +128,12 @@ pub fn load(proto_dir: &Path) -> Result<Vec<Contract>> {
         "no contracts found in {}/api or {0}/external",
         proto_dir.display()
     );
-
     let pool = compile(proto_dir, names.iter().map(|(_, name)| name.as_str()))?;
+    Ok((names, pool))
+}
+
+pub fn load(proto_dir: &Path) -> Result<Vec<Contract>> {
+    let (names, pool) = descriptors(proto_dir)?;
     let mut validator = Validator {
         http: pool.get_extension_by_name("google.api.http"),
         contracts: names.iter().map(|(_, name)| name.clone()).collect(),
