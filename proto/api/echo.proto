@@ -1,0 +1,26 @@
+syntax = "proto3";
+package pod.api.echo.v1;
+
+import "google/api/annotations.proto";
+
+service EchoService {
+  rpc Echo(EchoRequest) returns (EchoResponse) {
+    option (google.api.http) = {
+      post: "/v1/echo"
+      body: "*"
+      additional_bindings { get: "/v1/echo/{message}" }
+    };
+  }
+}
+
+message EchoRequest {
+  string message = 1;
+  bool forward_upstream = 2;
+}
+
+message EchoResponse {
+  string message = 1;
+  string request_id = 2;
+  string trace_id = 3;
+  string caller_service = 4;
+}

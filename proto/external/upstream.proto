@@ -1,0 +1,21 @@
+syntax = "proto3";
+package pod.external.upstream.v1;
+
+import "google/api/annotations.proto";
+
+service UpstreamService {
+  rpc Inspect(InspectRequest) returns (InspectResponse) {
+    option (google.api.http) = {
+      post: "/v1/upstream/inspect"
+      body: "*"
+    };
+  }
+}
+
+message InspectRequest {}
+
+message InspectResponse {
+  string request_id = 1;
+  string trace_id = 2;
+  string caller_service = 3;
+}
