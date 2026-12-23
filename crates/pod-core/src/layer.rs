@@ -12,6 +12,11 @@ use tower_layer::Layer;
 use tower_service::Service;
 use tracing::{Instrument, Span};
 
+/// Record a generated, static HTTP route template on the active request span.
+pub fn record_http_operation(operation: &'static str) {
+    Span::current().record("operation", operation);
+}
+
 #[derive(Clone)]
 pub struct RequestLayer {
     transport: TransportKind,
@@ -68,6 +73,13 @@ where
             self.inner.call(request)
         };
         let transport = self.layer.transport;
+        let mut state = Completion {
+            span: span.clone(),
+            started,
+            status: None,
+            done: false,
+            transport,
+        };
         Box::pin(async move {
             match future.instrument(span.clone()).await {
                 Ok(mut response) => {
@@ -84,13 +96,7 @@ where
                         Some(response.status().as_u16().to_string())
                     };
                     let (parts, body) = response.into_parts();
-                    let mut state = Completion {
-                        span,
-                        started,
-                        status,
-                        done: false,
-                        transport,
-                    };
+                    state.status = status;
                     if transport == TransportKind::Http || state.status.is_some() {
                         state.complete(None);
                     }
@@ -100,12 +106,7 @@ where
                     ))
                 }
                 Err(error) => {
-                    let _guard = span.enter();
-                    tracing::info!(
-                        latency_ms = started.elapsed().as_millis() as u64,
-                        status = "error",
-                        "request completed"
-                    );
+                    state.complete(Some("error".into()));
                     Err(error)
                 }
             }

@@ -118,3 +118,64 @@ async fn logs_context_causes_and_all_completion_modes() {
         .collect();
     assert_eq!(statuses, ["200", "0", "13", "7", "cancelled"]);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn dropping_pending_handler_logs_one_cancellation() {
+    let capture = Capture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_ansi(false)
+        .with_writer(capture.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let service = RequestLayer::new(TransportKind::Http, "test").layer(service_fn(
+        |_req: Request<()>| async move {
+            std::future::pending::<Result<Response<Full<Bytes>>, Infallible>>().await
+        },
+    ));
+    let mut future = Box::pin(service.oneshot(Request::new(())));
+    assert!(futures_util::poll!(future.as_mut()).is_pending());
+    drop(future);
+    let output = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    let events: Vec<serde_json::Value> = output
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let completions: Vec<_> = events
+        .iter()
+        .filter(|event| event["fields"]["message"] == "request completed")
+        .collect();
+    assert_eq!(completions.len(), 1);
+    assert_eq!(completions[0]["fields"]["status"], "cancelled");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn handler_records_route_template_on_json_request_span() {
+    let capture = Capture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_ansi(false)
+        .with_writer(capture.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let service = RequestLayer::new(TransportKind::Http, "test").layer(service_fn(
+        |_req: Request<()>| async move {
+            pod_core::record_http_operation("GET /v1/echo/{message}");
+            Ok::<_, Infallible>(Response::new(Full::new(Bytes::new())))
+        },
+    ));
+    service
+        .oneshot(
+            Request::builder()
+                .uri("/v1/echo/private?secret=value")
+                .body(())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let output = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    let event: serde_json::Value = serde_json::from_str(output.lines().last().unwrap()).unwrap();
+    assert_eq!(event["span"]["operation"], "GET /v1/echo/{message}");
+    assert!(!output.contains("private"));
+    assert!(!output.contains("secret=value"));
+}
