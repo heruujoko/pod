@@ -1,0 +1,74 @@
+# `pod` Scaffolding — Implementation Plan
+
+Date: 2026-12-23
+Design: `docs/plans/2026-12-19-pod-greenfield-service-design.md` (approved; authoritative unless amended in section 2)
+Branch: `feat/pod-scaffold`
+
+## 1. Task contract
+
+**Output:** a compiling, tested, containerized service template that implements design sections 2–6.
+**Out of scope:** design section 7 non-goals, CI workflow files, pushing, publishing or deploying anything.
+
+| # | Acceptance criterion | Verification |
+|---|---|---|
+| A1 | Workspace builds without warnings and all tests pass | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` |
+| A2 | Codegen is deterministic and drift is detected | `pod-cli proto check` exits 0; editing a proto makes it exit non-zero |
+| A3 | Unsupported proto patterns fail at generation, naming file/service/method | `pod-cli` tests |
+| A4 | HTTP and gRPC return equivalent results, errors, and `x-request-id` | service contract tests |
+| A5 | `RequestMeta` reaches the upstream over both HTTP and gRPC transports | loopback contract tests and `verify-e2e.sh` |
+| A6 | `attach postgres`, `attach redis`, and both in either order are idempotent and compile | temp-workspace tests, including an `#[ignore]`d compile test run explicitly |
+| A7 | `init billing-service` renames cleanly, and `attach` still works afterwards | temp-workspace test |
+| A8 | Image builds, runs as non-root, and passes E2E | `docker build`, `verify-e2e.sh` |
+| A9 | `run-local.sh` refuses non-loopback endpoints | script run with hostile env values |
+
+**Done:** every row is verified by main (not just reported by a delegate), the diff is reviewed, and work is committed locally in atomic commits. Stop before push/PR.
+
+## 2. Amendments to the design
+
+Gaps found while planning. Each keeps the design's intent.
+
+1. **Toolchain is pinned to Rust 1.90** (`rust-toolchain.toml`, workspace `rust-version = "1.88"`, Docker `rust:1.90-bookworm`). `tonic-prost` 0.14.11 requires 1.88. A Homebrew `cargo` ignores `rust-toolchain.toml`; `rust-version` makes that fail with a clear message instead of an obscure compile error.
+2. **Ingress synthesizes a `traceparent` when it is absent or invalid**, using the generated `trace_id`. The design forwards only a raw incoming value, so a trace started at this service would get a different `trace_id` on every hop.
+3. **`pod-cli` must not depend on the `service` crate.** Otherwise broken or missing generated code prevents building the tool that regenerates it. `smoke` therefore calls gRPC dynamically from descriptors (`prost-reflect`) and works for any unary RPC.
+4. **Serde attributes differ by type.** `#[serde(default)]` is invalid on enums, so it goes on messages only; oneofs and enums get derives and renaming.
+5. **JSON is not full ProtoJSON in v1.** 64-bit integers are JSON numbers and enums are integers. `google.protobuf.*` well-known types have no serde support, so generation rejects them. Document this in the proto skill.
+6. **Every HTTP failure uses the error envelope**, including malformed JSON, bad path/query values, unknown routes, and wrong methods. Axum's default plain-text rejections must not leak through.
+7. **Upstream error mapping:** `InvalidArgument`, `NotFound`, `AlreadyExists`/`Conflict`, `RateLimited`, and `Timeout` keep their variant. Everything else, including upstream 401/403 (our credentials failed, not the caller's), becomes `UpstreamUnavailable` with the cause logged only.
+8. **Actor headers are trusted input.** `x-actor-*` and `x-tenant-id` are spoofable unless a gateway strips them. State this in `AGENTS.md` and in `meta.rs`. No `x-actor-id` means `actor` is `None`.
+9. **`init` renames the binary, image, default `SERVICE_NAME`, and docs.** The crate stays `crates/service`, so paths, `-p service`, and attach anchors remain valid.
+10. **Generated files are formatted by `prettyplease`** and excluded from `cargo fmt` with `#[rustfmt::skip]` on the module, so formatter versions cannot cause drift.
+
+## 3. Phases
+
+Phases run sequentially on the shared checkout. Each is delegated, then verified, reviewed, and committed by main before the next starts. Tests are written first.
+
+### Phase 1 — Workspace, `pod-core`, codegen
+**Files:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.gitignore`, `proto/**`, `crates/pod-core/**`, `crates/pod-cli/**` (`proto gen|check`), `crates/service/{Cargo.toml,src/lib.rs,src/generated/**}`
+**Action:**
+- `pod-core`: `RequestMeta` with extraction and injection over `http::HeaderMap` and tonic `MetadataMap`; limits from design 4.2; `AppError` with HTTP and gRPC mappings and the error envelope; logging init; one Tower layer, parameterized by `TransportKind`, that serves both Axum and Tonic (extensions, root span, `x-request-id` echo, completion log with latency and status, reading `grpc-status` from headers or trailers); a `HealthCheck` trait for readiness.
+- Protos: vendored `google/api`, `echo.proto`, `upstream.proto` (design 6.2). `EchoResponse` carries the metadata the upstream observed.
+- `pod-cli proto gen|check`: design 3.2–3.4. Resolve the workspace root independently of the current directory. `check` also reports extra and missing files. `gen` writes nothing if any contract is invalid.
+- Reject: streaming, `**`/`*`/nested path templates, path fields that are missing or non-scalar, `body` naming a non-message field, unbound non-scalar query fields, duplicate verb+path routes, `custom` verbs, `response_body`, well-known types.
+**Verify:** A1, A2, A3.
+
+### Phase 2 — Service vertical slice
+**Files:** `crates/service/**` except `src/generated/**`
+**Action:** config, transport, controllers, service, domain, externals, empty persistence stub, `--mode mock-upstream`. Dependency rules from design 2.2 are strict: `domain` has no transport imports and `service` reaches externals only through domain port traits. Both servers bind before either reports ready, share one cancellation token, and if either server fails the process exits non-zero. Draining has a deadline.
+**Tests:** service logic with fakes; HTTP `oneshot`; loopback gRPC; parity; the A5 matrix (HTTP/gRPC ingress × HTTP/gRPC egress); envelope for each rejection in amendment 6; `/readyz` returning 503 on a failing check; graceful shutdown.
+**Verify:** A1, A4, A5.
+
+### Phase 3 — `attach`, `init`, `smoke`
+**Files:** `crates/pod-cli/**`, attach anchors in `crates/service/**`, `Cargo.toml`, and `.agi/verification/**`
+**Action:** design 5.1 and 5.3 plus amendments 3 and 9. Compute every edit in memory and validate all anchors before writing, so a missing anchor changes nothing. Create `.agi/verification/docker-compose.yml` and `run-local.sh` with their anchors here, because attach edits them. `run-local.sh` checks the parsed host, so `http://127.0.0.1.evil.com`, `http://localhost@evil.com`, and a Postgres `?host=` override are all refused.
+**Verify:** A6, A7, A9.
+
+### Phase 4 — Container, E2E, agent docs
+**Files:** `Dockerfile`, `.dockerignore`, `.agi/verification/scripts/verify-e2e.sh`, `AGENTS.md`, `.agents/skills/*/SKILL.md`, `README.md`
+**Action:** design 6.1, 6.3, 6.5. `verify-e2e.sh` runs both external transports, uses its own Compose project name, tears down through a trap on any exit, and prints container logs on failure. Docs describe only commands that exist.
+**Verify:** A8, A9, and every documented command executed once.
+
+## 4. Risks
+
+- **Disk:** about 13 GB is free. Use one shared `target/`, set `debug = "line-tables-only"` for dev, and share the target directory with the attach compile test. Do not prune Docker data; it belongs to other projects.
+- **Codegen is the hardest part.** Phase 1 must compile the generated code inside `service`, not only compare text.
+- **Ports:** 8080, 50051, 5432, and 6379 may be used by other projects. Scripts detect a conflict and stop; they never kill the owner.
