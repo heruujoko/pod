@@ -1,0 +1,77 @@
+syntax = "proto3";
+package fixture.catalog.v1;
+
+import "api/common.proto";
+import "google/api/annotations.proto";
+
+// Every RPC returns its request, so tests can compare what arrived with what was sent.
+service CatalogService {
+  rpc GetItem(GetItemRequest) returns (GetItemRequest) {
+    option (google.api.http) = {
+      get: "/v1/items/{id}"
+      additional_bindings { get: "/v1/shelves/{shelf}/items/{id}" }
+    };
+  }
+  rpc ReplaceItem(Item) returns (Item) {
+    option (google.api.http) = { put: "/v1/items/{id}" body: "*" };
+  }
+  rpc UpdateItem(UpdateItemRequest) returns (UpdateItemRequest) {
+    option (google.api.http) = { patch: "/v1/items/{id}" body: "item" };
+  }
+  // The parameter is named differently from the other routes of the same shape.
+  rpc DeleteItem(DeleteItemRequest) returns (DeleteItemRequest) {
+    option (google.api.http) = { delete: "/v1/items/{self}" };
+  }
+  // Rust keywords as method and field names.
+  rpc Type(Keywords) returns (Keywords) {
+    option (google.api.http) = { get: "/v1/type/{type}/{match}" };
+  }
+  rpc Ping(Nothing) returns (Nothing) {
+    option (google.api.http) = { get: "/v1/ping" };
+  }
+}
+
+// Has no HTTP bindings.
+service GrpcOnlyService {
+  rpc Ping(Nothing) returns (Nothing);
+}
+
+message GetItemRequest {
+  int64 id = 1;
+  string shelf = 2;
+  int32 page_size = 3;
+  optional bool verbose = 4;
+  string label = 5 [json_name = "customLabel"];
+  double ratio = 6;
+}
+
+message Item {
+  string id = 1;
+  repeated string tags = 2;
+  map<string, int32> counts = 3;
+  fixture.common.v1.Money price = 4;
+  fixture.common.v1.Kind kind = 5;
+  oneof source {
+    string text = 6;
+    int64 HTTPCode = 7;
+  }
+  string URL = 8;
+}
+
+message UpdateItemRequest {
+  optional uint32 id = 1;
+  bool dry_run = 2;
+  Item item = 3;
+}
+
+message DeleteItemRequest {
+  string self = 1;
+}
+
+message Keywords {
+  string type = 1;
+  bool match = 2;
+  string async = 3;
+}
+
+message Nothing {}

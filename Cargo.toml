@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/pod-core"]
+members = ["crates/pod-cli", "crates/pod-core", "crates/service"]
 resolver = "2"
 
 [workspace.package]

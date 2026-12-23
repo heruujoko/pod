@@ -5,9 +5,16 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["json"] }
+form_urlencoded = "1"
 http = "1"
+percent-encoding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
 serde = { version = "1", features = ["derive"] }
-tonic = { version = "0.14", default-features = false }
+serde_path_to_error = "0.1"
+serde_urlencoded = "0.7"
+tokio = { version = "1", features = ["time"] }
+tonic = { version = "0.14", default-features = false, features = ["channel", "tls-native-roots", "tls-ring"] }
 uuid = { version = "1", features = ["v7"] }
 async-trait = "0.1"
 bytes = "1"
@@ -21,6 +28,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
 futures-util = "0.3"
