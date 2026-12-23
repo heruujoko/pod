@@ -331,13 +331,20 @@ fn rejects_types_outside_the_contract_directories() {
 }
 
 #[test]
-fn rejects_rpc_names_that_break_the_grpc_client() {
-    let source = contract("(Simple) returns (Simple)", "", "").replace("rpc Get", "rpc New");
-    let error = error(&[("api/things.proto", &source)]);
-    assert!(
-        error.contains("test.v1.Things.New: the name conflicts"),
-        "{error}"
-    );
+fn rejects_rpc_names_that_break_the_generated_code() {
+    for name in ["New", "Clone"] {
+        let source = contract("(Simple) returns (Simple)", r#"post: "/v1" body: "*""#, "")
+            .replace("rpc Get", &format!("rpc {name}"));
+        for side in ["api", "external"] {
+            let error = error(&[(&format!("{side}/things.proto"), &source)]);
+            let expected =
+                format!("proto/{side}/things.proto: test.v1.Things.{name}: the name conflicts");
+            assert!(
+                error.contains(&expected),
+                "missing `{expected}` in: {error}"
+            );
+        }
+    }
 }
 
 #[test]

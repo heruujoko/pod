@@ -94,6 +94,21 @@ fn check_reports_drift_without_changing_the_tree() {
 }
 
 #[test]
+fn check_reports_stale_reflection_descriptors() {
+    let workspace = workspace(&[("api/a.proto", CONTRACT)]);
+    let root = workspace.path();
+    succeeds("gen", root);
+    let descriptors = root.join(GENERATED).join("descriptors.rs");
+    let source = fs::read_to_string(&descriptors).unwrap();
+    fs::write(&descriptors, source.replace("a.v1", "b.v1")).unwrap();
+    let report = fails("check", root);
+    assert!(
+        report.contains("changed: crates/service/src/generated/descriptors.rs"),
+        "{report}"
+    );
+}
+
+#[test]
 fn gen_removes_only_stale_files_it_generated() {
     let workspace = workspace(&[
         ("api/a.proto", CONTRACT),

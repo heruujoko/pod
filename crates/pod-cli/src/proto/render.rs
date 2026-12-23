@@ -6,10 +6,14 @@ use super::{
     Files, HEADER,
 };
 use anyhow::{Context, Result};
-use proc_macro2::TokenStream;
+use proc_macro2::{Literal, TokenStream};
 use prost_build::Module;
+use prost_reflect::FileDescriptor;
 use quote::{format_ident, quote};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+};
 
 pub fn render(contracts: Vec<Contract>) -> Result<Files> {
     let mut specs = BTreeMap::new();
@@ -50,6 +54,7 @@ pub fn render(contracts: Vec<Contract>) -> Result<Files> {
             })?,
         );
     }
+    files.insert("descriptors.rs".into(), descriptor_set(&contracts)?);
     files.insert(
         "mod.rs".into(),
         format(&root_module(&contracts).to_string())?,
@@ -67,6 +72,34 @@ fn output_path(contract: &Contract) -> PathBuf {
 fn format(source: &str) -> Result<String> {
     let file = syn::parse_file(source)?;
     Ok(format!("{HEADER}\n{}", prettyplease::unparse(&file)))
+}
+
+/// The contracts and everything they import, encoded for gRPC server reflection.
+fn descriptor_set(contracts: &[Contract]) -> Result<String> {
+    /// Add `file` after its imports, because readers may resolve names in order.
+    fn add(file: &FileDescriptor, added: &mut HashSet<String>, set: &mut Vec<u8>) {
+        if added.insert(file.name().to_owned()) {
+            for import in file.dependencies() {
+                add(&import, added, set);
+            }
+            // `FileDescriptorSet` has the single field `repeated FileDescriptorProto file = 1`.
+            // Its Prost type cannot be used, because it would drop the HTTP annotations.
+            prost::encoding::bytes::encode(1, &file.encode_to_vec(), set);
+        }
+    }
+    let mut added = HashSet::new();
+    let mut set = Vec::new();
+    for contract in contracts {
+        add(&contract.file, &mut added, &mut set);
+    }
+    let set = Literal::byte_string(&set);
+    format(
+        &quote! {
+            #[doc = " Encoded `FileDescriptorSet` of all contracts and their imports."]
+            pub const FILE_DESCRIPTOR_SET: &[u8] = #set;
+        }
+        .to_string(),
+    )
 }
 
 /// `api::<file>` and `external::<file>` are the public paths. The code itself is nested by package
@@ -87,6 +120,8 @@ fn root_module(contracts: &[Contract]) -> TokenStream {
     }
     let packages = packages.render();
     quote! {
+        mod descriptors;
+        pub use descriptors::FILE_DESCRIPTOR_SET;
         #(#aliases)*
         pub mod packages { #packages }
     }

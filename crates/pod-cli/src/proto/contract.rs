@@ -15,10 +15,11 @@ use std::{
 
 const VERBS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
-/// Inherent methods of Tonic's generated clients. An RPC with one of these names would be defined
-/// twice.
-const TONIC_CLIENT_METHODS: [&str; 7] = [
+/// Methods of Tonic's generated clients. An RPC with one of these names would be defined twice or,
+/// for `clone`, be ambiguous with `Clone::clone` on the clients and on `Arc`.
+const TONIC_CLIENT_METHODS: [&str; 8] = [
     "new",
+    "clone",
     "with_origin",
     "with_interceptor",
     "send_compressed",
@@ -46,6 +47,7 @@ impl Side {
 
 pub struct Contract {
     pub side: Side,
+    pub file: FileDescriptor,
     /// Rust module name derived from the file name.
     pub module: String,
     /// Rust module path derived from the Protobuf package.
@@ -163,7 +165,13 @@ fn compile<'a>(proto_dir: &Path, names: impl Iterator<Item = &'a str>) -> Result
         );
     }
     let bytes = std::fs::read(descriptors.path())?;
-    DescriptorPool::decode(bytes.as_slice()).context("reading protoc output")
+    // The global pool already holds the `google/protobuf` files, and files already present are kept.
+    // That matters because each protoc release bundles its own versions, which would show up as drift
+    // in the generated descriptor set.
+    let mut pool = DescriptorPool::global();
+    pool.decode_file_descriptor_set(bytes.as_slice())
+        .context("reading protoc output")?;
+    Ok(pool)
 }
 
 /// Routes already claimed on one server.
@@ -274,6 +282,7 @@ impl Validator {
             .unwrap_or(name);
         Contract {
             side,
+            file: file.clone(),
             module: rust_name(stem),
             package: Module::from_protobuf_package_name(file.package_name()),
             descriptor: file.file_descriptor_proto().clone(),
@@ -290,7 +299,7 @@ impl Validator {
         );
         ensure!(
             !TONIC_CLIENT_METHODS.contains(&rust_name(method.name()).as_str()),
-            "the name conflicts with a method of the generated gRPC client; rename the RPC"
+            "the name conflicts with a method that the generated code uses; rename the RPC"
         );
         let mut visited = HashSet::new();
         for (role, message) in [("request", method.input()), ("response", method.output())] {
