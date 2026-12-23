@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Test that run-local.sh refuses dependencies on other machines. Starts nothing.
+set -euo pipefail
+
+run_local="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/run-local.sh"
+
+fail() {
+  printf 'FAILED: %s\n' "$1" >&2
+  exit 1
+}
+
+# Run the check with only the given NAME=value variables that name dependencies.
+check() {
+  env -u DATABASE_URL -u REDIS_URL "$@" "$run_local" --check 2>&1
+}
+
+accepts() {
+  local output
+  output=$(check "$@") || fail "refused $*: $output"
+}
+
+# refuses <NAME=value> [variable the refusal names, if not NAME]
+refuses() {
+  local value=${1#*=} output
+  if output=$(check "$1"); then
+    fail "accepted $1"
+  fi
+  [[ "$output" == *"refusing to run locally: ${2:-${1%%=*}} must"* ]] ||
+    fail "wrong error for $1: $output"
+  [[ "$output" != *"$value"* && "$output" != *evil* ]] || fail "printed the value of $1"
+}
+
+accepts EXTERNAL_BILLING_ENDPOINT=http://localhost:9000
+# Overridden, not trusted.
+accepts EXTERNAL_UPSTREAM_ENDPOINT=http://evil.com
+# The port is part of the final URL, so it must not be able to change the host.
+refuses UPSTREAM_GRPC_PORT=1@evil.com EXTERNAL_UPSTREAM_ENDPOINT
+
+refuses EXTERNAL_BILLING_ENDPOINT=http://127.0.0.1.evil.com
+refuses EXTERNAL_BILLING_ENDPOINT=http://localhost@evil.com
+refuses "EXTERNAL_BILLING_ENDPOINT=http://evil.com/?x=127.0.0.1"
+# Attached adapters override these two, so afterwards the guard only sees local values.
+grep -q '^export DATABASE_URL=' "$run_local" || {
+  refuses "DATABASE_URL=postgres://u@127.0.0.1/db?host=evil.com"
+  refuses "DATABASE_URL=postgres://u@127.0.0.1/db?hostaddr=203.0.113.1"
+}
+grep -q '^export REDIS_URL=' "$run_local" || refuses REDIS_URL=redis://:evil@cache.example.com
+
+echo "run-local.sh refuses remote dependencies."

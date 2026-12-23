@@ -1,0 +1,37 @@
+# The local stack. Every port is published on 127.0.0.1 only.
+#
+#   docker compose -f .agi/verification/docker-compose.yml up -d --build   # what run-local.sh needs
+#   docker compose -f .agi/verification/docker-compose.yml down -v
+#
+# `--profile service` adds the service itself, as verify-e2e.sh does.
+
+name: pod-local
+
+x-image: &image
+  image: ${IMAGE:-pod-service:local}
+  build: ../..
+
+services:
+  mock-upstream:
+    <<: *image
+    command: ["--mode", "mock-upstream"]
+    environment:
+      SERVICE_NAME: mock-upstream
+    ports:
+      - "127.0.0.1:${UPSTREAM_HTTP_PORT:-8081}:8080"
+      - "127.0.0.1:${UPSTREAM_GRPC_PORT:-50052}:50051"
+
+  service:
+    <<: *image
+    profiles: ["service"]
+    depends_on: ["mock-upstream"]
+    environment:
+      SERVICE_NAME: service
+      # The host is fixed, so that a variable exported in a shell cannot select a remote upstream.
+      EXTERNAL_UPSTREAM_TRANSPORT: ${UPSTREAM_TRANSPORT:-grpc}
+      EXTERNAL_UPSTREAM_ENDPOINT: http://mock-upstream:${UPSTREAM_CONTAINER_PORT:-50051}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${GRPC_PORT:-50051}:50051"
+
+  # pod:attach:compose-services
