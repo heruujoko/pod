@@ -1,0 +1,10 @@
+[workspace]
+members = ["crates/pod-core"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.88"
+
+[profile.dev]
+debug = "line-tables-only"
