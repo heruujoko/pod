@@ -42,6 +42,11 @@ Gaps found while planning. Each keeps the design's intent.
 
 Phases run sequentially on the shared checkout. Each is delegated, then verified, reviewed, and committed by main before the next starts. Tests are written first.
 
+**Verification is shifted left** (2026-12-23). The container build and E2E run arrive with the first working service instead of last:
+- `scripts/check.sh` is the single local gate (format, clippy, tests, `proto check`). Every implementer and main run the same script.
+- `verify-e2e.sh` must pass at the end of Phases 2, 3, and 4, not only the last.
+- Each phase gets an independent review before it is committed.
+
 ### Phase 1 — Workspace, `pod-core`, codegen
 **Files:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `.gitignore`, `proto/**`, `crates/pod-core/**`, `crates/pod-cli/**` (`proto gen|check`), `crates/service/{Cargo.toml,src/lib.rs,src/generated/**}`
 **Action:**
@@ -51,21 +56,25 @@ Phases run sequentially on the shared checkout. Each is delegated, then verified
 - Reject: streaming, `**`/`*`/nested path templates, path fields that are missing or non-scalar, `body` naming a non-message field, unbound non-scalar query fields, duplicate verb+path routes, `custom` verbs, `response_body`, well-known types.
 **Verify:** A1, A2, A3.
 
-### Phase 2 — Service vertical slice
-**Files:** `crates/service/**` except `src/generated/**`
+### Phase 2 — Service vertical slice, container, E2E
+**2a Service. Files:** `scripts/check.sh`, `crates/service/**` except `src/generated/**`
 **Action:** config, transport, controllers, service, domain, externals, empty persistence stub, `--mode mock-upstream`. Dependency rules from design 2.2 are strict: `domain` has no transport imports and `service` reaches externals only through domain port traits. Both servers bind before either reports ready, share one cancellation token, and if either server fails the process exits non-zero. Draining has a deadline.
 **Tests:** service logic with fakes; HTTP `oneshot`; loopback gRPC; parity; the A5 matrix (HTTP/gRPC ingress × HTTP/gRPC egress); envelope for each rejection in amendment 6; `/readyz` returning 503 on a failing check; graceful shutdown.
 **Verify:** A1, A4, A5.
 
-### Phase 3 — `attach`, `init`, `smoke`
-**Files:** `crates/pod-cli/**`, attach anchors in `crates/service/**`, `Cargo.toml`, and `.agi/verification/**`
-**Action:** design 5.1 and 5.3 plus amendments 3 and 9. Compute every edit in memory and validate all anchors before writing, so a missing anchor changes nothing. Create `.agi/verification/docker-compose.yml` and `run-local.sh` with their anchors here, because attach edits them. `run-local.sh` checks the parsed host, so `http://127.0.0.1.evil.com`, `http://localhost@evil.com`, and a Postgres `?host=` override are all refused.
-**Verify:** A6, A7, A9.
+**2b Container and E2E. Files:** `crates/pod-cli/**` (`smoke`), `Dockerfile`, `.dockerignore`, `.agi/verification/**`
+**Action:** design 6.1 and 6.3 plus amendment 3. `run-local.sh` checks the parsed host, so `http://127.0.0.1.evil.com`, `http://localhost@evil.com`, and a Postgres `?host=` override are all refused. `verify-e2e.sh` runs both external transports, uses its own Compose project name, tears down through a trap on any exit, and prints container logs on failure.
+**Verify:** A8, A9.
 
-### Phase 4 — Container, E2E, agent docs
-**Files:** `Dockerfile`, `.dockerignore`, `.agi/verification/scripts/verify-e2e.sh`, `AGENTS.md`, `.agents/skills/*/SKILL.md`, `README.md`
-**Action:** design 6.1, 6.3, 6.5. `verify-e2e.sh` runs both external transports, uses its own Compose project name, tears down through a trap on any exit, and prints container logs on failure. Docs describe only commands that exist.
-**Verify:** A8, A9, and every documented command executed once.
+### Phase 3 — `attach`, `init`
+**Files:** `crates/pod-cli/**`, attach anchors in `crates/service/**`, `Cargo.toml`, and `.agi/verification/**`
+**Action:** design 5.1 and 5.3 plus amendment 9. Compute every edit in memory and validate all anchors before writing, so a missing anchor changes nothing.
+**Verify:** A6, A7, and `verify-e2e.sh` both on the plain template and in a temp copy with Postgres and Redis attached.
+
+### Phase 4 — Agent docs and final verification
+**Files:** `AGENTS.md`, `.agents/skills/*/SKILL.md`, `README.md`
+**Action:** design 6.5. Docs describe only commands that exist.
+**Verify:** every documented command executed once, then A1–A9 again on the final commit.
 
 ## 4. Risks
 
