@@ -1,6 +1,6 @@
 //! Runtime used by the generated outgoing clients.
 
-use crate::{AppError, ErrorKind, RequestMeta, Result};
+use crate::{error::UpstreamStatus, AppError, ErrorKind, RequestMeta, Result};
 use http::{header::CONTENT_TYPE, HeaderMap};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use reqwest::{redirect::Policy, Url};
@@ -69,7 +69,7 @@ impl ClientConfig {
             Ok(Err(status))
                 if status.code() == Code::Cancelled && started.elapsed() >= self.timeout =>
             {
-                Err(AppError::new(ErrorKind::Timeout, "").with_source(status))
+                Err(AppError::new(ErrorKind::Timeout, "").with_source(UpstreamStatus(status)))
             }
             Ok(Err(status)) => Err(status.into()),
             Err(elapsed) => Err(AppError::new(ErrorKind::Timeout, "").with_source(elapsed)),
@@ -163,8 +163,17 @@ impl HttpCall {
                 serde_json::from_slice(&body).ok(),
             ));
         }
-        serde_json::from_slice(&body)
-            .map_err(|error| AppError::new(ErrorKind::UpstreamUnavailable, "").with_source(error))
+        serde_json::from_slice(&body).map_err(|error| {
+            // The error itself may quote values from the body, and causes are logged.
+            let category = format!("{:?}", error.classify()).to_lowercase();
+            let cause = format!(
+                "invalid upstream response body: {category} error at line {} column {} (HTTP status {status})",
+                error.line(),
+                error.column()
+            );
+            AppError::new(ErrorKind::UpstreamUnavailable, "")
+                .with_source(std::io::Error::other(cause))
+        })
     }
 }
 

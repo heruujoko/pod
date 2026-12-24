@@ -134,13 +134,14 @@ impl AppError {
             .body(body)
             .expect("valid response")
     }
+    /// Map an upstream's answer. Only the status is logged, because the rest of the answer may contain
+    /// secrets.
     pub fn from_http(status: StatusCode, envelope: Option<ErrorEnvelope>) -> Self {
-        let body = envelope.map(|e| e.error);
         let kind = match status {
             StatusCode::BAD_REQUEST => ErrorKind::InvalidArgument,
             StatusCode::NOT_FOUND => ErrorKind::NotFound,
             StatusCode::CONFLICT => {
-                if body.as_ref().is_some_and(|b| b.code == "CONFLICT") {
+                if envelope.is_some_and(|e| e.error.code == "CONFLICT") {
                     ErrorKind::Conflict
                 } else {
                     ErrorKind::AlreadyExists
@@ -150,17 +151,22 @@ impl AppError {
             StatusCode::GATEWAY_TIMEOUT => ErrorKind::Timeout,
             _ => ErrorKind::UpstreamUnavailable,
         };
-        let mut result = Self::new(
-            kind,
-            body.as_ref()
-                .map_or("upstream error", |b| b.message.as_str()),
-        );
-        if kind == ErrorKind::InvalidArgument {
-            result.details = body.map_or_else(Vec::new, |b| b.details);
-        }
-        result.with_source(std::io::Error::other(format!(
+        Self::upstream(kind).with_source(std::io::Error::other(format!(
             "upstream HTTP status {status}"
         )))
+    }
+    /// An error reported by an upstream, whose own words must not reach our callers.
+    fn upstream(kind: ErrorKind) -> Self {
+        let message = match kind {
+            ErrorKind::InvalidArgument => "invalid argument",
+            ErrorKind::NotFound => "not found",
+            ErrorKind::AlreadyExists => "already exists",
+            ErrorKind::Conflict => "conflict",
+            ErrorKind::RateLimited => "rate limited",
+            // The others are never mapped from an upstream, or have a fixed message anyway.
+            _ => "",
+        };
+        Self::new(kind, message)
     }
 }
 impl fmt::Display for AppError {
@@ -194,6 +200,27 @@ impl From<tonic::Status> for AppError {
             Code::DeadlineExceeded => ErrorKind::Timeout,
             _ => ErrorKind::UpstreamUnavailable,
         };
-        Self::new(kind, status.message().to_owned()).with_source(status)
+        Self::upstream(kind).with_source(UpstreamStatus(status))
+    }
+}
+
+/// The status of a failed call as the cause of an error. Shows only the code, because the message,
+/// details, and metadata come from the upstream and may contain secrets. A transport error of our own
+/// remains visible as the source.
+pub(crate) struct UpstreamStatus(pub(crate) tonic::Status);
+
+impl fmt::Display for UpstreamStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "upstream gRPC status {:?}", self.0.code())
+    }
+}
+impl fmt::Debug for UpstreamStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+impl Error for UpstreamStatus {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.0.source()
     }
 }

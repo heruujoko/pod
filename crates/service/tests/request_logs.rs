@@ -1,13 +1,18 @@
 //! Generated handlers must log the route template and error causes, but no request values.
 
-use pod_core::{AppError, HealthCheck, RequestLayer, RequestMeta, Result, TransportKind};
+use pod_core::{
+    logging::log_error, AppError, HealthCheck, RequestLayer, RequestMeta, Result, TransportKind,
+};
 use service::{
+    config::ExternalConfig,
     domain::echo::{ObservedMeta, Upstream},
+    externals::upstream::UpstreamAdapter,
     generated::api::echo::*,
 };
 use std::{
     io::{self, Write},
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio_stream::wrappers::TcpListenerStream;
 use tower::ServiceExt;
@@ -188,5 +193,35 @@ async fn failed_readiness_checks_log_their_name_and_cause() {
         .unwrap_or_else(|| panic!("no cause in: {logs}"));
     for expected in ["database", "ready-1", "GET /readyz"] {
         assert!(line.contains(expected), "missing `{expected}` in: {line}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_grpc_connection_logs_its_cause() {
+    // Nothing listens on a port that was just released.
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let config = ExternalConfig {
+        transport: TransportKind::Grpc,
+        endpoint: format!("http://{address}"),
+        timeout: Duration::from_secs(5),
+    };
+    let upstream = UpstreamAdapter::new("echo", &config).unwrap();
+    let meta = RequestMeta::from_headers(&Default::default(), TransportKind::Http);
+    let error = upstream.inspect(&meta).await.unwrap_err();
+    assert_eq!(error.to_string(), "upstream unavailable");
+
+    let capture = Capture::default();
+    let writer = capture.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || log_error(&error));
+    let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    for expected in ["upstream gRPC status Unavailable", "Connection refused"] {
+        assert!(logs.contains(expected), "missing `{expected}` in: {logs}");
     }
 }
