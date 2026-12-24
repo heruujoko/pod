@@ -15,6 +15,9 @@ use std::{
 
 const VERBS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 
+/// Paths that the service itself serves over HTTP, in `crates/service/src/transport/http.rs`.
+pub const PROBE_PATHS: [&str; 2] = ["/healthz", "/readyz"];
+
 /// Methods of Tonic's generated clients. An RPC with one of these names would be defined twice or,
 /// for `clone`, be ambiguous with `Clone::clone` on the clients and on `Arc`.
 const TONIC_CLIENT_METHODS: [&str; 8] = [
@@ -260,7 +263,7 @@ impl Validator {
                     };
                     rules
                         .iter()
-                        .map(|rule| binding(&method, rule, routes))
+                        .map(|rule| binding(side, &method, rule, routes))
                         .collect::<Result<Vec<_>>>()
                 });
                 match result {
@@ -436,6 +439,7 @@ impl Validator {
 }
 
 fn binding(
+    side: Side,
     method: &MethodDescriptor,
     rule: &DynamicMessage,
     routes: &mut Routes,
@@ -480,6 +484,11 @@ fn binding(
             None => shape.push_str(segment),
         }
     }
+
+    ensure!(
+        side == Side::Outgoing || !PROBE_PATHS.contains(&template.as_str()),
+        "path `{template}` is reserved for the probes of this service"
+    );
 
     let body_name = text("body");
     let (body, body_field) = match body_name.as_str() {

@@ -216,6 +216,35 @@ fn allows_different_upstreams_to_share_routes() {
 }
 
 #[test]
+fn rejects_the_paths_of_the_probes_for_every_verb() {
+    for path in ["/healthz", "/readyz"] {
+        for verb in ["get", "post", "put", "patch", "delete"] {
+            let expected = format!("path `{path}` is reserved for the probes of this service");
+            for http in [
+                format!(r#"{verb}: "{path}""#),
+                format!(r#"post: "/v1" additional_bindings {{ {verb}: "{path}" }}"#),
+            ] {
+                rejects(&contract("(Simple) returns (Simple)", &http, ""), &expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn allows_probe_paths_of_upstreams_and_similar_paths() {
+    let probes = r#"get: "/healthz" additional_bindings { get: "/readyz" }"#;
+    let similar = r#"get: "/{id}" additional_bindings { get: "/v1/healthz" }"#;
+    for (file, http) in [
+        ("external/things.proto", probes),
+        ("api/things.proto", similar),
+    ] {
+        let source = contract("(Simple) returns (Simple)", http, "");
+        let workspace = workspace(&[(file, &source)]);
+        pod_cli::proto::render(&workspace.path().join("proto")).unwrap();
+    }
+}
+
+#[test]
 fn rejects_custom_verbs() {
     rejects_http(
         r#"custom { kind: "HEAD" path: "/v1" }"#,

@@ -4,6 +4,8 @@ mod contract;
 mod render;
 mod service;
 
+pub use contract::PROBE_PATHS;
+
 use anyhow::{bail, ensure, Context, Result};
 use prost_reflect::DescriptorPool;
 use std::{

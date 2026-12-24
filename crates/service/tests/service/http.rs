@@ -269,3 +269,22 @@ async fn shutdown_during_readiness_check_returns_unavailable() {
         StatusCode::SERVICE_UNAVAILABLE
     );
 }
+
+#[tokio::test]
+async fn contracts_cannot_bind_the_paths_of_the_probes() {
+    let source = include_str!("../../src/transport/http.rs");
+    let mut served: Vec<_> = source
+        .split(".route(\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap())
+        .collect();
+    served.sort();
+    assert_eq!(source.matches(".route(").count(), served.len());
+    assert_eq!(served, pod_cli::proto::PROBE_PATHS);
+
+    let app = App::builder("echo").build();
+    for path in pod_cli::proto::PROBE_PATHS {
+        let (status, ..) = send(&app, request(Method::GET, path)).await;
+        assert_eq!(status, 200, "{path}");
+    }
+}
