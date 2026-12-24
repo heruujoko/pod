@@ -14,10 +14,6 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::{server::TcpIncoming, Server};
 use tonic_health::ServingStatus;
 
-/// How often the checks run to update gRPC health, which, unlike `/readyz`, is pushed to watchers and
-/// so cannot run them on request.
-const HEALTH_INTERVAL: Duration = Duration::from_secs(2);
-
 /// Both sockets. Binding them together means that neither server starts if one address is taken.
 pub struct Listeners {
     http: TcpListener,
@@ -57,6 +53,7 @@ impl App {
             grpc,
             shutdown,
             readiness,
+            health_interval,
             grpc_health,
             grpc_services,
             service_name,
@@ -92,7 +89,7 @@ impl App {
                     set_health(status).await;
                     previous = status;
                 }
-                tokio::time::sleep(HEALTH_INTERVAL).await;
+                tokio::time::sleep(health_interval).await;
             }
         };
 

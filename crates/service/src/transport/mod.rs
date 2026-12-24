@@ -11,11 +11,15 @@ use crate::generated::FILE_DESCRIPTOR_SET;
 use axum::{response::IntoResponse, Router};
 use pod_core::{HealthCheck, RequestLayer, TransportKind};
 use readiness::Readiness;
-use std::{convert::Infallible, sync::Arc};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use tonic::{server::NamedService, service::Routes};
 use tonic_health::server::{health_reporter, HealthReporter};
 use tower_service::Service;
+
+/// How often the checks run to update gRPC health, which, unlike `/readyz`, is pushed to watchers and
+/// so cannot run them on request.
+const HEALTH_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Both servers, ready to be bound to addresses.
 pub struct App {
@@ -25,6 +29,8 @@ pub struct App {
     pub grpc: Routes,
     /// Cancelling this stops both servers gracefully.
     pub shutdown: CancellationToken,
+    /// Time between two runs of the health checks. Tests shorten it.
+    pub health_interval: Duration,
     readiness: Readiness,
     grpc_health: HealthReporter,
     grpc_services: Vec<&'static str>,
@@ -110,6 +116,7 @@ impl AppBuilder {
             http: http::complete(self.http, readiness.clone()).layer(layer(TransportKind::Http)),
             grpc: Routes::from(grpc),
             shutdown,
+            health_interval: HEALTH_INTERVAL,
             readiness,
             grpc_health,
             grpc_services: self.grpc_services,

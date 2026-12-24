@@ -56,6 +56,8 @@ fn manager(client: Client) -> RedisResult<ConnectionManager> {
     let config = ConnectionManagerConfig::new()
         .set_connection_timeout(Some(CONNECT_TIMEOUT))
         .set_response_timeout(Some(RESPONSE_TIMEOUT))
+        // During an outage, commands would otherwise wait for the retries. Without them, a command
+        // fails at once and the next one tries to connect again.
         .set_number_of_retries(0);
     ConnectionManager::new_lazy_with_config(client, config)
 }
@@ -64,7 +66,7 @@ impl Redis {
     /// Connects on first use. Must be called within a Tokio runtime.
     ///
     /// An unreachable Redis fails readiness, not startup: there is nothing to prepare in it, and the
-    /// connection recovers by itself, so exiting would only add restarts to the outage.
+    /// connection recovers while the service runs, so exiting would only add restarts to the outage.
     pub fn new(url: &RedisUrl) -> RedisResult<Self> {
         let client = url.0.clone();
         let connection = manager(client.clone())?;
@@ -79,6 +81,9 @@ impl Redis {
     }
 
     /// The connection to run commands on, such as those of `redis::AsyncCommands`.
+    ///
+    /// Call this for each use and do not store the result: after a failed login, the readiness check
+    /// replaces the connection, and a stored one would keep failing.
     pub fn connection(&self) -> ConnectionManager {
         self.state.lock().unwrap().connection.clone()
     }
@@ -90,6 +95,10 @@ impl HealthCheck for Redis {
         "redis"
     }
 
+    /// Also repairs the connection. A `ConnectionManager` reconnects by itself after an I/O error, but
+    /// remembers a rejected login forever, so this replaces it. Until then, every command fails, even
+    /// if the login would succeed again. The service runs the check every 2 seconds, so commands
+    /// recover within a few seconds.
     async fn check(&self) -> Result<(), AppError> {
         let (mut connection, generation) = {
             let state = self.state.lock().unwrap();
@@ -159,6 +168,7 @@ mod tests {
             assert!(!cause.contains("hunter2"), "{cause}");
         }
     }
+
     #[tokio::test]
     async fn recovers_after_authentication_is_fixed() {
         use std::{

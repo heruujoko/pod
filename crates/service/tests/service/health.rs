@@ -2,14 +2,19 @@
 
 use crate::support::{within, NoUpstream, Running};
 use pod_core::{AppError, ErrorKind, HealthCheck};
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
 };
 use tokio_stream::StreamExt;
 use tonic_health::pb::{
     health_check_response::ServingStatus, health_client::HealthClient, HealthCheckRequest,
 };
+
+const INTERVAL: Duration = Duration::from_millis(20);
 
 /// Passes while the flag is set.
 struct Switch(AtomicBool);
@@ -32,7 +37,8 @@ impl HealthCheck for Switch {
 async fn grpc_health_follows_the_checks_and_ends_with_shutdown() {
     let check = Arc::new(Switch(AtomicBool::new(false)));
     let checks: Vec<Arc<dyn HealthCheck>> = vec![check.clone()];
-    let app = service::app_with("echo", Arc::new(NoUpstream), checks);
+    let mut app = service::app_with("echo", Arc::new(NoUpstream), checks);
+    app.health_interval = INTERVAL;
     let server = Running::start(app).await;
     let readyz = || async {
         let response = reqwest::get(format!("{}/readyz", server.http)).await;
@@ -61,13 +67,11 @@ async fn grpc_health_follows_the_checks_and_ends_with_shutdown() {
         assert_eq!(readyz().await, ready);
     }
 
-    // One full check interval must not emit another unchanged status.
+    // Further checks with the same result must not emit another status.
     for statuses in &mut watches {
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(2200), statuses.next())
-                .await
-                .is_err()
-        );
+        assert!(tokio::time::timeout(5 * INTERVAL, statuses.next())
+            .await
+            .is_err());
     }
 
     // The check still passes, so only shutdown explains this.
