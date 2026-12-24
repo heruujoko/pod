@@ -27,16 +27,19 @@ Branch: `feat/pod-scaffold`
 
 Gaps found while planning. Each keeps the design's intent.
 
-1. **Toolchain is pinned to Rust 1.90** (`rust-toolchain.toml`, workspace `rust-version = "1.88"`, Docker `rust:1.90-bookworm`). `tonic-prost` 0.14.11 requires 1.88. A Homebrew `cargo` ignores `rust-toolchain.toml`; `rust-version` makes that fail with a clear message instead of an obscure compile error.
+1. **Toolchain is pinned to Rust 1.90** (`rust-toolchain.toml`, workspace `rust-version = "1.89"`, Docker `rust:1.90-bookworm`). The locked `uuid` requires 1.89. A Homebrew `cargo` ignores `rust-toolchain.toml`; `rust-version` makes that fail with a clear message instead of an obscure compile error.
 2. **Ingress synthesizes a `traceparent` when it is absent or invalid**, using the generated `trace_id`. The design forwards only a raw incoming value, so a trace started at this service would get a different `trace_id` on every hop.
 3. **`pod-cli` must not depend on the `service` crate.** Otherwise broken or missing generated code prevents building the tool that regenerates it. `smoke` therefore calls gRPC dynamically from descriptors (`prost-reflect`) and works for any unary RPC.
 4. **Serde attributes differ by type.** `#[serde(default)]` is invalid on enums, so it goes on messages only; oneofs and enums get derives and renaming.
 5. **JSON is not full ProtoJSON in v1.** 64-bit integers are JSON numbers and enums are integers. `google.protobuf.*` well-known types have no serde support, so generation rejects them. Document this in the proto skill.
 6. **Every HTTP failure uses the error envelope**, including malformed JSON, bad path/query values, unknown routes, and wrong methods. Axum's default plain-text rejections must not leak through.
-7. **Upstream error mapping:** `InvalidArgument`, `NotFound`, `AlreadyExists`/`Conflict`, `RateLimited`, and `Timeout` keep their variant. Everything else, including upstream 401/403 (our credentials failed, not the caller's), becomes `UpstreamUnavailable` with the cause logged only.
+7. **Upstream error mapping:** `InvalidArgument`, `NotFound`, `AlreadyExists`/`Conflict`, `RateLimited`, and `Timeout` keep their variant. Everything else, including upstream 401/403 (our credentials failed, not the caller's), becomes `UpstreamUnavailable`. Callers get a fixed message for each kind, without the upstream's message or details.
 8. **Actor headers are trusted input.** `x-actor-*` and `x-tenant-id` are spoofable unless a gateway strips them. State this in `AGENTS.md` and in `meta.rs`. No `x-actor-id` means `actor` is `None`.
 9. **`init` renames the binary, image, default `SERVICE_NAME`, and docs.** The crate stays `crates/service`, so paths, `-p service`, and attach anchors remain valid.
 10. **Generated files are formatted by `prettyplease`** and excluded from `cargo fmt` with `#[rustfmt::skip]` on the module, so formatter versions cannot cause drift.
+11. **Text written by an upstream is not logged.** Design 4.4 logs the raw cause, but an upstream's message, details, metadata, or body may contain credentials, which design 4.3 forbids in logs. Logs keep the HTTP status or gRPC code and the causes that arise in this service, such as a refused connection. The cost: the upstream's own words are only in its own logs.
+12. **The manual stack runs through `stack.sh`**, not `docker compose` directly as in design 6.3. It gives each checkout its own project name, so `down -v` cannot delete another checkout's data, and it refuses a Docker daemon on another machine, as `verify-e2e.sh` does.
+13. **`/healthz` and `/readyz` are reserved.** Generation rejects contracts in `proto/api/` that bind them.
 
 ## 3. Phases
 
