@@ -7,10 +7,11 @@ use std::{fs, path::Path};
 const MANIFEST: &str = "crates/service/Cargo.toml";
 
 /// Every place outside the documentation that contains the name, written as `{}`.
-const PLACES: [(&str, &str); 7] = [
+const PLACES: [(&str, &str); 8] = [
     ("Dockerfile", "ARG BIN={}\n"),
     (".agi/verification/docker-compose.yml", "\nname: {}-local\n"),
     (".agi/verification/docker-compose.yml", "${IMAGE:-{}:local}"),
+    (".agi/verification/scripts/stack.sh", "project=\"{}-local-"),
     (
         ".agi/verification/scripts/verify-e2e.sh",
         "project=\"{}-e2e-",

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Build the image and verify the service in real containers, over both external transports.
 #
-# Needs Docker and the free ports on 127.0.0.1 that are listed below, which can be changed through the
-# variables of the same name.
+# Needs Docker on this machine, and the free ports on 127.0.0.1 that are listed below, which can be
+# changed through the variables of the same name.
 # Removes the containers, network, and image tag that it created on any exit.
 set -euo pipefail
 
 CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
+source .agi/verification/scripts/local-docker.sh
 
 # A Homebrew cargo ignores rust-toolchain.toml, so prefer the one managed by rustup.
 if [[ -d "${HOME:-}/.cargo/bin" ]]; then
@@ -214,7 +215,8 @@ verify_transport() {
 
 printf '==> Preparing\n'
 
-check "Docker is available"
+check "Docker is local and available"
+use_local_docker || fail "no local Docker daemon"
 docker info >/dev/null || fail "Docker is not running"
 docker compose version >/dev/null
 

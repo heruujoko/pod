@@ -25,10 +25,11 @@ Run them from the repository root.
 | `cargo run -p pod-cli -- proto gen` | regenerate the code after changing `proto/` |
 | `cargo run -p pod-cli -- proto check` | fail if the generated code is stale |
 | `cargo run -p pod-cli -- attach postgres` | add PostgreSQL; `attach redis` adds Redis, `attach --list` shows both |
+| `.agi/verification/scripts/stack.sh up -d --build --wait` | start the local stack; `stack.sh down -v` removes it |
 | `.agi/verification/scripts/run-local.sh` | run the service against the local stack |
 | `.agi/verification/scripts/verify-e2e.sh` | build the image and test it in containers |
 
-If cargo reports that a package `requires rustc 1.88` or newer, a Homebrew cargo is first on the `PATH`.
+If cargo reports that a package `requires rustc 1.89` or newer, a Homebrew cargo is first on the `PATH`.
 Run `export PATH="$HOME/.cargo/bin:$PATH"`.
 
 ## Map

@@ -42,7 +42,8 @@ number, or bool.
 
 Rejected: `custom` verbs, `response_body`, `*` and `**`, templates such as `{name=items/*}`, a segment
 that is only partly a parameter, nested fields such as `{item.id}`, the same field twice in a path, the
-same verb and path twice, and repeated, map, message, enum, bytes, or oneof fields in the path or query.
+same verb and path twice, the paths `/healthz` and `/readyz` in `proto/api` (the service serves its
+probes there), and repeated, map, message, enum, bytes, or oneof fields in the path or query.
 
 An RPC in `proto/api` may leave out the annotation and is then served over gRPC only. In
 `proto/external` the annotation is required.
@@ -82,10 +83,10 @@ After `attach postgres`, the test `both_modes_serve_and_stop_on_signals` is igno
 it starts the real service, which needs a database. To run it, start the database and pass its URL:
 
 ```bash
-docker compose -f .agi/verification/docker-compose.yml up -d --wait postgres
+.agi/verification/scripts/stack.sh up -d --wait postgres
 DATABASE_URL=postgres://service:local-only@127.0.0.1:5432/service \
   cargo test --locked -p service -- --ignored
-docker compose -f .agi/verification/docker-compose.yml down -v
+.agi/verification/scripts/stack.sh down -v
 ```
 
 If port 5432 is taken, set `POSTGRES_PORT` for the first command and use that port in the URL.

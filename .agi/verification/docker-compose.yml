@@ -1,9 +1,10 @@
 # The local stack. Every port is published on 127.0.0.1 only.
 #
-#   docker compose -f .agi/verification/docker-compose.yml up -d --build   # what run-local.sh needs
-#   docker compose -f .agi/verification/docker-compose.yml down -v
+#   .agi/verification/scripts/stack.sh up -d --build   # what run-local.sh needs
+#   .agi/verification/scripts/stack.sh down -v
 #
-# `--profile service` adds the service itself, as verify-e2e.sh does.
+# `--profile service` adds the service itself, as verify-e2e.sh does. Both scripts choose a project name
+# that replaces the one below.
 
 name: pod-service-local
 

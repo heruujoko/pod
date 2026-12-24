@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the service natively against the local stack, which docker-compose.yml describes how to start.
+# Run the service natively against the local stack, which stack.sh starts.
 #
 #   run-local.sh           run the service until Ctrl-C
 #   run-local.sh --check   only check that every dependency is local, and start nothing

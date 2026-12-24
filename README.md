@@ -16,10 +16,10 @@ your own.
   and rustup installs it on first use.
 - **`protoc`**, the Protobuf compiler. On macOS: `brew install protobuf`. On Debian or Ubuntu:
   `apt install protobuf-compiler`.
-- **Docker** with Compose, for the local stack and the end-to-end check.
+- **Docker** with Compose, running on this machine, for the local stack and the end-to-end check.
 
 If Rust is also installed through Homebrew, its `cargo` may come first on the `PATH`. That one ignores
-`rust-toolchain.toml`, and builds may fail with `requires rustc 1.88`. Put rustup's first:
+`rust-toolchain.toml`, and builds may fail with `requires rustc 1.89`. Put rustup's first:
 
 ```bash
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -51,7 +51,7 @@ Start the dependencies, and then the service, which runs until Ctrl-C. The first
 image, which takes several minutes the first time.
 
 ```bash
-docker compose -f .agi/verification/docker-compose.yml up -d --build --wait
+.agi/verification/scripts/stack.sh up -d --build --wait
 .agi/verification/scripts/run-local.sh
 ```
 
@@ -66,7 +66,7 @@ The answer contains the message and the metadata that the upstream received. The
 the dependencies, and run the end-to-end check, which uses the same ports:
 
 ```bash
-docker compose -f .agi/verification/docker-compose.yml down -v
+.agi/verification/scripts/stack.sh down -v
 .agi/verification/scripts/verify-e2e.sh
 ```
 
@@ -86,6 +86,7 @@ Next, [add your own RPC](.agents/skills/repo-architecture/SKILL.md#recipe-add-an
 | `cargo run -p pod-cli -- attach --list` | show what is attached |
 | `cargo run -p pod-cli -- init <name>` | rename the service |
 | `cargo run -p pod-cli -- smoke --help` | show how to call a gRPC method from the command line |
+| `.agi/verification/scripts/stack.sh <arguments>` | run `docker compose` on the local stack of this checkout |
 | `.agi/verification/scripts/run-local.sh` | run the service against the local stack |
 | `.agi/verification/scripts/verify-e2e.sh` | test the image in containers |
 | `docker build -t pod-service:local .` | build only the image |
@@ -99,7 +100,7 @@ logs:
 
 | Variable | Default | Values |
 |---|---|---|
-| `LOG_LEVEL` | `info` | `off`, `error`, `warn`, `info`, `debug`, `trace` |
+| `LOG_LEVEL` | `info` | `off`, `error`, `warn`, `info`, `debug`, `trace`; or with levels for single modules, such as `info,service=debug` |
 | `LOG_FORMAT` | `json` | `json`, `pretty` |
 
 Before you deploy, read about [trusted headers](AGENTS.md#trusted-headers),

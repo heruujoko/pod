@@ -337,6 +337,10 @@ fn init_renames_every_place_and_can_be_repeated() {
         (COMPOSE, "\nname: second-name-local\n"),
         (COMPOSE, "${IMAGE:-second-name:local}"),
         (
+            ".agi/verification/scripts/stack.sh",
+            "project=\"second-name-local-",
+        ),
+        (
             ".agi/verification/scripts/verify-e2e.sh",
             "project=\"second-name-e2e-",
         ),

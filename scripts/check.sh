@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The local gate: formatting, lints, tests, freshness of generated code, and the guard of
-# run-local.sh. Stops at the first failure. Runs from any directory.
+# The local gate: formatting, lints, tests, freshness of generated code, and the guards of
+# the verification scripts. Stops at the first failure. Runs from any directory.
 set -euo pipefail
 
 CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -20,5 +20,6 @@ step cargo clippy --workspace --all-targets --locked -- -D warnings
 step cargo test --workspace --locked
 step cargo run --quiet --locked -p pod-cli -- proto check
 step .agi/verification/scripts/test-run-local.sh
+step .agi/verification/scripts/test-stack.sh
 
 printf '\nAll checks passed.\n'

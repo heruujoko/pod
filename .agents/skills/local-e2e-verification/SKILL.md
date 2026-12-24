@@ -7,12 +7,14 @@ description: Runs and debugs the service on this machine only, natively or in co
 
 Verify only against this machine, and only through the scripts below. They replace the addresses of all
 dependencies with local ones. `run-local.sh` also refuses to start if a `DATABASE_URL`, `REDIS_URL`, or
-`EXTERNAL_*_ENDPOINT` variable points to another machine. Do not work around a refusal.
+`EXTERNAL_*_ENDPOINT` variable points to another machine, and the scripts that use Docker refuse a
+daemon on another machine. Do not work around a refusal.
 
 | Command | What it checks | Needs |
 |---|---|---|
-| `scripts/check.sh` | format, lints, tests, generated code, the refusals of `run-local.sh` | `protoc` |
+| `scripts/check.sh` | format, lints, tests, generated code, the refusals of the other scripts | `protoc` |
 | `.agi/verification/scripts/verify-e2e.sh` | the image in real containers, over both transports | `protoc`, Docker, free ports |
+| `.agi/verification/scripts/stack.sh` | nothing; runs `docker compose` with the given arguments | Docker, free ports |
 | `.agi/verification/scripts/run-local.sh` | nothing; runs the service for you to try | `protoc` only for `pod-cli smoke` |
 
 Run `scripts/check.sh` after every change. Also run `verify-e2e.sh` after changing the transport,
@@ -20,11 +22,14 @@ settings, dependencies, migrations, `Dockerfile`, or anything in `.agi/verificat
 
 ## Run the service
 
+`stack.sh` gives each checkout its own containers and volumes. Do not call `docker compose` directly,
+because it would share them between checkouts.
+
 1. Start the dependencies: the mock upstream and any attached databases. The first run builds the
    image, which takes several minutes.
 
    ```bash
-   docker compose -f .agi/verification/docker-compose.yml up -d --build --wait
+   .agi/verification/scripts/stack.sh up -d --build --wait
    ```
 
 2. Start the service. It runs until Ctrl-C.
@@ -48,7 +53,7 @@ settings, dependencies, migrations, `Dockerfile`, or anything in `.agi/verificat
 4. Stop the dependencies and delete their data:
 
    ```bash
-   docker compose -f .agi/verification/docker-compose.yml down -v
+   .agi/verification/scripts/stack.sh down -v
    ```
 
 Without Docker, replace step 1 with this command in its own terminal. Attached databases still need
@@ -59,7 +64,9 @@ HTTP_ADDR=127.0.0.1:8081 GRPC_ADDR=127.0.0.1:50052 cargo run -p service -- --mod
 ```
 
 To let the service call the upstream over HTTP instead of gRPC, set `UPSTREAM_TRANSPORT=http` for
-`run-local.sh`. To see more logs, set `LOG_LEVEL=debug`.
+`run-local.sh`, or for `stack.sh` if the service runs in a container. To see more logs from
+`run-local.sh`, set `LOG_LEVEL=debug`, or `LOG_LEVEL=info,service=debug` for only those of the `service`
+crate.
 
 ## Ports
 
@@ -72,8 +79,8 @@ To let the service call the upstream over HTTP instead of gRPC, set `UPSTREAM_TR
 | `POSTGRES_PORT` | 5432 | PostgreSQL, if attached |
 | `REDIS_PORT` | 6379 | Redis, if attached |
 
-If a port is taken, choose another one. Never stop the program that uses it. The Compose command and
-both scripts read these variables, so export them in every terminal that you use:
+If a port is taken, choose another one. Never stop the program that uses it. All three scripts read
+these variables, so export them in every terminal that you use:
 
 ```bash
 export HTTP_PORT=18080 GRPC_PORT=15051
@@ -101,9 +108,9 @@ removes the containers, so to look at a problem more closely, reproduce it with
 [the steps above](#run-the-service). To run the service itself in a container as well:
 
 ```bash
-docker compose -f .agi/verification/docker-compose.yml --profile service up -d --build
-docker compose -f .agi/verification/docker-compose.yml logs service
-docker compose -f .agi/verification/docker-compose.yml --profile service down -v
+.agi/verification/scripts/stack.sh --profile service up -d --build
+.agi/verification/scripts/stack.sh logs service
+.agi/verification/scripts/stack.sh --profile service down -v
 ```
 
 - **There is no shell in the image**, so `docker exec` with `sh` fails. Use the logs, the HTTP and gRPC
