@@ -4,7 +4,35 @@ resolver = "2"
 
 [workspace.package]
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
+
+# Versions of the crates that several members use. A member adds the features that it needs.
+# To get the default features where they are off here, it adds the feature "default", because cargo-chef,
+# which the Dockerfile uses, loses `default-features = true`.
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", default-features = false }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+http = "1"
+pod-cli = { path = "crates/pod-cli" }
+pod-core = { path = "crates/pod-core" }
+proc-macro2 = "1"
+prost = "0.14"
+reqwest = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = "1"
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = { version = "0.14", default-features = false }
+tonic-prost = "0.14"
+tower = { version = "0.5", features = ["util"] }
+tower-layer = "0.3"
+tower-service = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+url = "2"
 
 [profile.dev]
 debug = "line-tables-only"

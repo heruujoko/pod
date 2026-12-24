@@ -5,32 +5,32 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-anyhow = "1"
-clap = { version = "4", features = ["derive"] }
+anyhow.workspace = true
+clap.workspace = true
 heck = "0.5"
-http = "1"
+http.workspace = true
 prettyplease = "0.2"
-proc-macro2 = "1"
-prost = "0.14"
+proc-macro2.workspace = true
+prost.workspace = true
 prost-build = { version = "0.14", default-features = false }
 prost-reflect = { version = "0.16", features = ["serde"] }
 quote = "1"
-serde_json = "1"
+serde_json.workspace = true
 syn = { version = "2", features = ["full"] }
 tempfile = "3"
-tokio = { version = "1", features = ["net", "rt", "time"] }
+tokio = { workspace = true, features = ["net", "rt", "time"] }
 toml = "0.8"
-tonic = { version = "0.14", default-features = false, features = ["channel"] }
+tonic = { workspace = true, features = ["channel"] }
 tonic-prost-build = { version = "0.14", default-features = false }
-url = "2"
+url.workspace = true
 
 [dev-dependencies]
-async-trait = "0.1"
-axum = "0.8"
-pod-core = { path = "../pod-core" }
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
-serde = { version = "1", features = ["derive"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
-tokio-stream = { version = "0.1", features = ["net"] }
-tonic = "0.14"
-tonic-prost = "0.14"
+async-trait.workspace = true
+axum = { workspace = true, features = ["default"] }
+pod-core.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio-stream.workspace = true
+tonic = { workspace = true, features = ["default"] }
+tonic-prost.workspace = true

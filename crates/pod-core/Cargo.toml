@@ -5,29 +5,29 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["json"] }
+axum = { workspace = true, features = ["json"] }
 form_urlencoded = "1"
-http = "1"
+http.workspace = true
 percent-encoding = "2"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
-serde = { version = "1", features = ["derive"] }
+reqwest = { workspace = true, features = ["rustls-tls-native-roots"] }
+serde.workspace = true
 serde_path_to_error = "0.1"
 serde_urlencoded = "0.7"
-tokio = { version = "1", features = ["time"] }
-tonic = { version = "0.14", default-features = false, features = ["channel", "tls-native-roots", "tls-ring"] }
+tokio = { workspace = true, features = ["time"] }
+tonic = { workspace = true, features = ["channel", "tls-native-roots", "tls-ring"] }
 uuid = { version = "1", features = ["v7"] }
-async-trait = "0.1"
+async-trait.workspace = true
 bytes = "1"
 http-body = "1"
 http-body-util = "0.1"
 pin-project-lite = "0.2"
-serde_json = "1"
-tower-layer = "0.3"
-tower-service = "0.3"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["json"] }
+serde_json.workspace = true
+tower-layer.workspace = true
+tower-service.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
-tower = { version = "0.5", features = ["util"] }
-futures-util = "0.3"
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tower.workspace = true
+futures-util.workspace = true
