@@ -125,9 +125,9 @@ fn domain_and_service_do_not_depend_on_outer_layers() {
 fn every_import_style_is_detected() {
     for source in [
         "use tonic::Status;",
-        "use crate::{domain::Echo, generated as proto};",
+        "use crate::{domain::Thing, generated as proto};",
         "fn f() { let _ = ::tonic::Code::Ok; }",
-        "vec![crate::generated::api::echo::EchoRequest::default()]",
+        "vec![crate::generated ::api::Thing::default()]",
     ] {
         assert_eq!(violations(source, "domain").len(), 1, "{source}");
     }
@@ -142,7 +142,7 @@ fn every_import_style_is_detected() {
 fn outer_crate_modules_are_detected_in_all_path_forms() {
     for source in [
         "use crate::transport::App;",
-        "use crate::{domain::Echo, transport::App};",
+        "use crate::{domain::Thing, transport::App};",
         "fn f() { let _: crate::transport::App; }",
         "use super::super::transport::App;",
     ] {
