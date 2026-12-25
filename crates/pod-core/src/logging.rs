@@ -143,8 +143,8 @@ mod tests {
             .with_writer(move || writer.clone())
             .with_filter(parse_filter("info,service=debug").unwrap());
         tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
-            tracing::debug!(target: "service::service::echo", "debug in the module");
-            tracing::trace!(target: "service::service::echo", "trace in the module");
+            tracing::debug!(target: "service::service::greeting", "debug in the module");
+            tracing::trace!(target: "service::service::greeting", "trace in the module");
             tracing::info!(target: "pod_core::layer", "info elsewhere");
             tracing::debug!(target: "pod_core::layer", "debug elsewhere");
         });

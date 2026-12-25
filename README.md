@@ -1,8 +1,8 @@
 # pod-service
 
 A backend service in Rust that serves the same API over HTTP and gRPC. It is built from the `pod`
-template: you create a repository from the template for each service, rename it, and replace the
-example API, Echo, with your own.
+template: you create a repository from the template for each service, and rename it.
+The template contains an example API, Echo, which you replace with your own. <!-- pod:example:line -->
 
 - The API is defined by Protobuf contracts in `proto/`. The code for both transports is generated from
   them and checked in.
@@ -46,6 +46,24 @@ git add . && git commit -m "Initialize service"
 `init` renames the binary, the image, the default `SERVICE_NAME`, the local Compose project, and these
 documents. The crate stays `crates/service`.
 
+<!-- pod:example:start -->
+### Remove the example
+
+Echo and its mock upstream are a complete example: contracts, all layers, tests, and end-to-end checks.
+The recipes refer to them, so keep them until you have added your first RPC. Then commit everything, and
+remove them:
+
+```bash
+cargo run -p pod-cli -- remove-example
+scripts/check.sh
+git add . && git commit -m "Remove the example"
+```
+
+The command deletes the files of the example and what the `pod:example:` comments mark in others, so do
+not put your own code there. It works before or after `attach`. It changes nothing if one of these files
+has uncommitted changes, or if a marked place is missing.
+<!-- pod:example:end -->
+
 ## Take later fixes from the template
 
 A service made from the template has no common history with it, so merging does not work. Template
@@ -65,8 +83,9 @@ Replace the example versions with yours. Resolve any conflicts before `cargo che
 
 ## Run and verify it
 
-Start the dependencies, and then the service, which runs until Ctrl-C. The first command builds an
-image, which takes several minutes the first time.
+Start the dependencies, and then the service, which runs until Ctrl-C. A service without dependencies
+does not need the first command, which then fails with `no service selected`.
+With the example, it builds an image, which takes several minutes the first time. <!-- pod:example:line -->
 
 ```bash
 .agi/verification/scripts/stack.sh up -d --build --wait
@@ -76,12 +95,19 @@ image, which takes several minutes the first time.
 Call it from another terminal:
 
 ```bash
+curl http://127.0.0.1:8080/readyz
+```
+
+<!-- pod:example:start -->
+The example answers with the message and the metadata that its upstream received:
+
+```bash
 curl http://127.0.0.1:8080/v1/echo -H 'content-type: application/json' \
   --data '{"message":"hi","forwardUpstream":true}'
 ```
+<!-- pod:example:end -->
 
-The answer contains the message and the metadata that the upstream received. Then press Ctrl-C, stop
-the dependencies, and run the end-to-end check, which uses the same ports:
+Then press Ctrl-C, stop the dependencies, and run the end-to-end check, which uses the same ports:
 
 ```bash
 .agi/verification/scripts/stack.sh down -v
@@ -95,9 +121,10 @@ Next, [add your own RPC](.agents/skills/repo-architecture/SKILL.md#recipe-add-an
 ## Commands
 
 GitHub Actions runs two workflows on pull requests and pushes to `master`. Test runs the local checks,
-the ignored attach compile tests, the tests against attached databases, and the container end-to-end
-check in parallel. Build compiles the workspace in release mode and builds the container image, without
-publishing it.
+the ignored compile tests of `pod-cli`, the tests against attached databases, and the container
+end-to-end check in parallel.
+In the template repository, it also runs the end-to-end check without the example. <!-- pod:example:line -->
+Build compiles the workspace in release mode and builds the container image, without publishing it.
 
 | Command | Purpose |
 |---|---|
@@ -108,6 +135,7 @@ publishing it.
 | `cargo run -p pod-cli -- attach redis` | add Redis |
 | `cargo run -p pod-cli -- attach --list` | show what is attached |
 | `cargo run -p pod-cli -- init <name>` | rename the service |
+| `cargo run -p pod-cli -- remove-example` | [remove the Echo example](#remove-the-example) <!-- pod:example:line --> |
 | `cargo run -p pod-cli -- smoke --help` | show how to call a gRPC method from the command line |
 | `.agi/verification/scripts/stack.sh <arguments>` | run `docker compose` on the local stack of this checkout |
 | `.agi/verification/scripts/run-local.sh` | run the service against the local stack |

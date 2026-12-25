@@ -30,7 +30,7 @@ impl Upstream for NoUpstream {
 
 /// The service named `echo`, with no readiness checks.
 pub fn app(upstream: impl Upstream) -> App {
-    service::app_with("echo", Arc::new(upstream), Vec::new())
+    service::add_echo(App::builder("echo"), Arc::new(upstream)).build()
 }
 
 /// An app serving on loopback ports.

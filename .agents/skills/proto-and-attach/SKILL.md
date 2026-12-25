@@ -50,7 +50,7 @@ An RPC in `proto/api` may leave out the annotation and is then served over gRPC 
 
 ## The JSON format
 
-Field names are camelCase: `forward_upstream` becomes `forwardUpstream`. Missing fields get their
+Field names are camelCase: `display_name` becomes `displayName`. Missing fields get their
 default value. The HTTP API differs from the official Protobuf JSON format:
 
 - 64-bit integers are JSON numbers, not strings. JavaScript loses precision above 2^53, so use a
@@ -255,15 +255,15 @@ dependency is added: `Greet` counts visits and welcomes people who return.
 
 6. Connect it in `crates/service/src/lib.rs`:
    - import `domain::greeting::Visits` and `persistence::visits::PostgresVisits`
-   - in `app`, below the line that connects to PostgreSQL, add
-     `let visits = PostgresVisits::new(postgres.clone());`, and pass `Arc::new(visits)` to `app_with`
-     after `Arc::new(upstream)`
-   - in `app_with`, add the parameter `visits: Arc<dyn Visits>` after `upstream`, and pass it to
+   - in `add_greeting`, add the parameter `visits: Arc<dyn Visits>`, and pass it to
      `GreetingService::new(visits)`
+   - in `app`, below the line that connects to PostgreSQL, add
+     `let visits = PostgresVisits::new(postgres.clone());`, and pass `Arc::new(visits)` to
+     `add_greeting`
 
-7. Repair the tests, which now need a fake for the new port. Add this to
-   `crates/service/tests/service/support.rs`, and import `service::domain::greeting::{Name, Visits}`
-   there:
+7. Repair the test of the API, which now needs a fake for the new port. Add this to
+   `crates/service/tests/service/greeting.rs`, and import `pod_core::Result`,
+   `service::domain::greeting::{Name, Visits}`, and `std::sync::Arc` there:
 
    ```rust
    /// Every visit is the first.
@@ -277,8 +277,7 @@ dependency is added: `Greet` counts visits and welcomes people who return.
    }
    ```
 
-   Pass `Arc::new(FirstVisit)` to every call of `app_with` below `crates/service/tests/`; the compiler
-   lists them. `request_logs.rs` is a separate test program, so copy the fake into it.
+   Pass `Arc::new(FirstVisit)` to `add_greeting`.
 
 8. Run `cargo fmt --all`, `scripts/check.sh`, the ignored tests with a database as shown
    [above](#attach-postgresql-or-redis), and `.agi/verification/scripts/verify-e2e.sh`.

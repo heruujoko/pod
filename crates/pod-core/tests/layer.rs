@@ -160,14 +160,14 @@ async fn handler_records_route_template_on_json_request_span() {
     let _guard = tracing::subscriber::set_default(subscriber);
     let service = RequestLayer::new(TransportKind::Http, "test").layer(service_fn(
         |_req: Request<()>| async move {
-            pod_core::record_http_operation("GET /v1/echo/{message}");
+            pod_core::record_http_operation("GET /v1/greetings/{name}");
             Ok::<_, Infallible>(Response::new(Full::new(Bytes::new())))
         },
     ));
     service
         .oneshot(
             Request::builder()
-                .uri("/v1/echo/private?secret=value")
+                .uri("/v1/greetings/private?secret=value")
                 .body(())
                 .unwrap(),
         )
@@ -175,7 +175,7 @@ async fn handler_records_route_template_on_json_request_span() {
         .unwrap();
     let output = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
     let event: serde_json::Value = serde_json::from_str(output.lines().last().unwrap()).unwrap();
-    assert_eq!(event["span"]["operation"], "GET /v1/echo/{message}");
+    assert_eq!(event["span"]["operation"], "GET /v1/greetings/{name}");
     assert!(!output.contains("private"));
     assert!(!output.contains("secret=value"));
 }

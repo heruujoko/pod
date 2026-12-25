@@ -431,7 +431,6 @@ fn rejects_unsupported_files() {
     assert!(error(&[("api/nested/a.proto", a)]).contains("directly in proto/api"));
     let b = "syntax = \"proto3\"; package a.v1; message B {}";
     assert!(error(&[("api/a.proto", a), ("api/b.proto", b)]).contains("one package per file"));
-    assert!(error(&[]).contains("no contracts found"));
     assert!(error(&[("api/a.proto", "nonsense")]).contains("protoc rejected the contracts"));
 }
 

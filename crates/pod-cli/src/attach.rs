@@ -98,13 +98,13 @@ const POSTGRES: Scaffold = Scaffold {
         (
             BINARY_TEST,
             "binary-test-needs",
-            r#"#[ignore = "needs the database in DATABASE_URL"]
+            r#"        #[ignore = "needs the database in DATABASE_URL"]
 "#,
         ),
         (
             BINARY_TEST,
             "binary-test-env",
-            r#"                ("DATABASE_URL", &std::env::var("DATABASE_URL").unwrap()),
+            r#"        ("DATABASE_URL", std::env::var("DATABASE_URL").unwrap()),
 "#,
         ),
         (
@@ -220,8 +220,8 @@ const REDIS: Scaffold = Scaffold {
         (
             BINARY_TEST,
             "binary-test-env",
-            r#"                // Nothing listens there. The service starts without Redis, but is not ready.
-                ("REDIS_URL", "redis://127.0.0.1:1"),
+            r#"        // Nothing listens there. The service starts without Redis, but is not ready.
+        ("REDIS_URL", "redis://127.0.0.1:1".into()),
 "#,
         ),
         (
@@ -337,8 +337,8 @@ pub fn attach(root: &Path, adapter: Adapter) -> Result<()> {
         }
         let _: toml::Value =
             toml::from_str(edits.contents(MANIFEST)?).context("invalid edited service manifest")?;
-        for path in edits.apply()? {
-            println!("wrote {path}");
+        for line in edits.apply()? {
+            println!("{line}");
         }
     }
     // Separate, so that running the command again completes an update that failed.

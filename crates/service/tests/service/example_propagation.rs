@@ -1,6 +1,6 @@
 //! Request metadata reaches the upstream for every combination of transports.
 
-use crate::support::{grpc_request, Running};
+use crate::support::{app, grpc_request, Running};
 use axum::{extract::Request, http::HeaderMap};
 use pod_core::TransportKind;
 use serde_json::{json, Value};
@@ -39,7 +39,7 @@ async fn service_calling(transport: TransportKind, upstream: &Running) -> Runnin
         timeout: Duration::from_secs(5),
     };
     let adapter = UpstreamAdapter::new("echo", &config).unwrap();
-    Running::start(service::app_with("echo", Arc::new(adapter), Vec::new())).await
+    Running::start(app(adapter)).await
 }
 
 #[tokio::test]

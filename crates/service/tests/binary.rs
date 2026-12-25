@@ -1,50 +1,32 @@
-//! The real process: configuration, both modes, and signals.
-
-use std::time::Duration;
+//! The real process: configuration and signals.
 
 const BINARY: &str = env!("CARGO_BIN_EXE_pod-service");
-const PATIENCE: Duration = Duration::from_secs(20);
 
-// Centralizes the temporary startup requirements of the example binary.
-fn startup() -> (
-    &'static str,
-    &'static str,
-    [(&'static str, &'static str); 2],
-) {
-    (
-        "mock-upstream",
-        "service",
-        [
-            ("EXTERNAL_UPSTREAM_TRANSPORT", "carrier-pigeon"),
-            ("EXTERNAL_UPSTREAM_ENDPOINT", "ftp://user:hunter2@host"),
-        ],
-    )
-}
-// These markers let attached databases add their setup to the example test.
-macro_rules! attached_example_test {
+/// Define a test that starts the service, for which it needs the attached databases.
+macro_rules! service_test {
     ($name:ident $body:block) => {
         // pod:attach:binary-test-needs
         #[tokio::test]
         async fn $name() $body
     };
 }
-macro_rules! example_service {
-    ($transport:expr, $endpoint:expr) => {{
-        let (_, mode, settings) = startup();
-        Process::start(
-            mode,
-            &[
-                ("SERVICE_NAME", "echo"),
-                (settings[0].0, $transport),
-                (settings[1].0, $endpoint),
-                // pod:attach:binary-test-env
-            ],
-        )
-        .await
-    }};
+
+/// The settings that the service needs in order to start.
+fn service_env() -> Vec<(&'static str, String)> {
+    vec![
+        // pod:example:start
+        // Nothing listens there. The service connects on the first call.
+        ("EXTERNAL_UPSTREAM_TRANSPORT", "grpc".into()),
+        ("EXTERNAL_UPSTREAM_ENDPOINT", "http://127.0.0.1:1".into()),
+        // pod:example:end
+        // pod:attach:binary-test-env
+    ]
 }
 
-#[path = "binary/example.rs"]
-mod example;
 #[path = "binary/runtime.rs"]
 mod runtime;
+
+// pod:example:start
+#[path = "binary/example.rs"]
+mod example;
+// pod:example:end

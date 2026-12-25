@@ -21,8 +21,12 @@ case "$1 ${2:-}" in
     [[ "$*" == *" chosen" && "$FAKE_ENDPOINT" != unknown ]] || { echo "evil error" >&2; exit 1; }
     echo "$FAKE_ENDPOINT"
     ;;
-  *) echo "context=$DOCKER_CONTEXT builder=$BUILDX_BUILDER,${BUILDX_CONFIG##*/target/} transport=${UPSTREAM_TRANSPORT:-} port=${UPSTREAM_CONTAINER_PORT:-} $*" >>"$FAKE_LOG" ;;
+  *) echo "context=$DOCKER_CONTEXT builder=$BUILDX_BUILDER,${BUILDX_CONFIG##*/target/} $*" >>"$FAKE_LOG" ;;
 esac
+# pod:example:start
+[[ "$1" == context ]] ||
+  echo "transport=${UPSTREAM_TRANSPORT:-} port=${UPSTREAM_CONTAINER_PORT:-}." >>"$FAKE_LOG"
+# pod:example:end
 STUB
 chmod +x "$temp/bin/docker"
 export FAKE_LOG="$temp/log" FAKE_CALLS="$temp/calls"
@@ -87,22 +91,25 @@ in: $1"
 }
 
 root="$scripts/../../.."
-grpc=$(compose_call "$root")
-expect "$grpc" "context=chosen builder=chosen,buildx transport=grpc port=50051 compose --project-name *-local-[0-9]* --file .agi/verification/docker-compose.yml down -v"
-expect "$(compose_call "$root" UPSTREAM_TRANSPORT=http UPSTREAM_CONTAINER_PORT=1)" "* transport=http port=8080 *"
-expect "$(compose_call "$root" UPSTREAM_TRANSPORT=grpc UPSTREAM_CONTAINER_PORT=1)" "* transport=grpc port=50051 *"
+call=$(compose_call "$root")
+expect "${call%%$'\n'*}" "context=chosen builder=chosen,buildx compose --project-name *-local-[0-9]* --file .agi/verification/docker-compose.yml down -v"
+# pod:example:start
+expect "$call" "*transport=grpc port=50051."
+expect "$(compose_call "$root" UPSTREAM_TRANSPORT=http UPSTREAM_CONTAINER_PORT=1)" "*transport=http port=8080."
+expect "$(compose_call "$root" UPSTREAM_TRANSPORT=grpc UPSTREAM_CONTAINER_PORT=1)" "*transport=grpc port=50051."
 if output=$(with_docker unix:///run/docker.sock UPSTREAM_TRANSPORT=invalid "$root/.agi/verification/scripts/stack.sh" up); then
   fail "invalid transport accepted"
 fi
 [[ "$output" == *"UPSTREAM_TRANSPORT"* ]] || fail "missing invalid transport error"
 [[ ! -s "$FAKE_LOG" ]] || fail "invalid transport used Docker"
+# pod:example:end
 expect "$(compose_call "$root" BUILDX_BUILDER=remote BUILDX_CONFIG=/remote)" "* builder=chosen,buildx *"
 
 # The project name belongs to the checkout, however its path is written.
 ln -s "$(cd "$root" && pwd)" "$temp/link"
-[[ "$(compose_call "$temp/link")" == "$grpc" ]] || fail "a symlink to the checkout changes the project name"
+[[ "$(compose_call "$temp/link")" == "$call" ]] || fail "a symlink to the checkout changes the project name"
 mkdir -p "$temp/copy/.agi/verification"
 cp -R "$scripts" "$temp/copy/.agi/verification/scripts"
-[[ "$(compose_call "$temp/copy")" != "$grpc" ]] || fail "two checkouts share a project name"
+[[ "$(compose_call "$temp/copy")" != "$call" ]] || fail "two checkouts share a project name"
 
 echo "The scripts refuse remote Docker daemons, and each checkout has its own stack."

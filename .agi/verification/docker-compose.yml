@@ -13,6 +13,7 @@ x-image: &image
   build: ../..
 
 services:
+  # pod:example:start
   mock-upstream:
     <<: *image
     command: ["--mode", "mock-upstream"]
@@ -22,18 +23,24 @@ services:
       - "127.0.0.1:${UPSTREAM_HTTP_PORT:-8081}:8080"
       - "127.0.0.1:${UPSTREAM_GRPC_PORT:-50052}:50051"
 
+  # pod:example:end
   service:
     <<: *image
     profiles: ["service"]
     depends_on:
+      <<: {} # Compose rejects this key if nothing follows it.
+      # pod:example:start
       mock-upstream:
         condition: service_started
+      # pod:example:end
       # pod:attach:compose-depends-on
     environment:
       SERVICE_NAME: service
+      # pod:example:start
       # The host is fixed, so that a variable exported in a shell cannot select a remote upstream.
       EXTERNAL_UPSTREAM_TRANSPORT: ${UPSTREAM_TRANSPORT:-grpc}
       EXTERNAL_UPSTREAM_ENDPOINT: http://mock-upstream:${UPSTREAM_CONTAINER_PORT:-50051}
+      # pod:example:end
       # pod:attach:compose-env
     ports:
       - "127.0.0.1:${HTTP_PORT:-8080}:8080"

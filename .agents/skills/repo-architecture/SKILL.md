@@ -30,8 +30,13 @@ Paths are below `crates/service/src/`.
    the generated clients forward the request ID, trace, baggage, and any actor your code sets.
    See [caller identity](../../../AGENTS.md#caller-identity).
 
-`lib.rs` connects the parts: `app` creates the real dependencies, and `app_with` builds the service
-from whatever it is given, so that tests can pass fakes.
+`lib.rs` connects the parts. `app` creates the real dependencies. For each API it calls a function, such
+as `add_greeting` in the recipe below, that serves the API with the dependencies it is given, so that
+tests can pass fakes.
+
+The [template repository](https://github.com/heruujoko/pod) contains an example that uses every layer,
+with its tests and a stand-in for the service that it calls.
+In this repository, that is Echo; look for files called `echo` and `upstream`. <!-- pod:example:line -->
 
 Every layer returns `pod_core::Result`. `AppError` decides the HTTP status and the gRPC code, and logs
 its source without sending it to the caller. The messages of `Internal`, `UpstreamUnavailable`, and
@@ -186,33 +191,38 @@ run step 2, and extend the existing controller and service; there is nothing to 
 
 5. Serve it. In `crates/service/src/lib.rs`, import `controllers::greeting::GreetingController`,
    `generated::api::greeting::{GreetingServiceGrpcServer, GreetingServiceHttpRouter}`, and
-   `service::greeting::GreetingService`. Then change `app_with`:
+   `service::greeting::GreetingService`. Add this function at the end of the file:
 
    ```rust
-       let echo = Arc::new(EchoController::new(EchoService::new(upstream)));
+   /// Serve the greeting API.
+   pub fn add_greeting(app: transport::AppBuilder) -> transport::AppBuilder {
        let greeting = Arc::new(GreetingController::new(GreetingService));
-       App::builder(service_name)
-           .http(EchoServiceHttpRouter::router(echo.clone()))
-           .grpc(EchoServiceGrpcServer::new(echo).into_service())
-           .http(GreetingServiceHttpRouter::router(greeting.clone()))
+       app.http(GreetingServiceHttpRouter::router(greeting.clone()))
            .grpc(GreetingServiceGrpcServer::new(greeting).into_service())
-           .health_checks(checks)
-           .build()
+   }
+   ```
+
+   Call it in `app`, directly above `Ok(app.build())`:
+
+   ```rust
+       let app = add_greeting(app);
    ```
 
 6. Test both transports. Add `mod greeting;` to `crates/service/tests/service/main.rs` and create
    `crates/service/tests/service/greeting.rs`:
 
    ```rust
-   use crate::support::{app, NoUpstream, Running};
+   use crate::fixture::Running;
    use serde_json::{json, Value};
-   use service::generated::api::greeting::{
-       greeting_service_client::GreetingServiceClient, GreetRequest,
+   use service::{
+       generated::api::greeting::{greeting_service_client::GreetingServiceClient, GreetRequest},
+       transport::App,
    };
 
    #[tokio::test]
    async fn greets_over_both_transports() {
-       let server = Running::start(app(NoUpstream)).await;
+       let app = service::add_greeting(App::builder("test")).build();
+       let server = Running::start(app).await;
        let response = reqwest::Client::new()
            .post(format!("{}/v1/greetings", server.http))
            .json(&json!({ "name": "Ada" }))
@@ -229,9 +239,6 @@ run step 2, and extend the existing controller and service; there is nothing to 
        assert_eq!(response.into_inner().text, "Hello, Ada!");
    }
    ```
-
-   The test `reflection_describes_the_served_contracts` in `crates/service/tests/service/parity.rs`
-   lists every gRPC service in alphabetical order. Add `"pod.api.greeting.v1.GreetingService",` to it.
 
 7. Run `cargo fmt --all`, then `scripts/check.sh`. To call the RPC on a running service, see
    [local-e2e-verification](../local-e2e-verification/SKILL.md#run-the-service).
@@ -380,25 +387,26 @@ The example continues the previous recipe: a profile service knows the nicknames
 
 5. Add the settings. In `crates/service/src/config.rs`:
    - `Config`: the field `pub profile: ExternalConfig,`
-   - `Config::from_lookup`: `let profile = ExternalConfig::read(&mut reader, "PROFILE");` below the
-     line for `upstream`, and `profile: profile?,` in `Some(Self { ... })`
+   - `Config::from_lookup`: `let profile = ExternalConfig::read(&mut reader, "PROFILE");` above
+     `// pod:attach:config-read`, and `profile: profile?,` in `Some(Self { ... })`
    - `VALID` in the tests: `("EXTERNAL_PROFILE_TRANSPORT", "grpc"),` and
-     `("EXTERNAL_PROFILE_ENDPOINT", "http://127.0.0.1:50052"),`
+     `("EXTERNAL_PROFILE_ENDPOINT", "http://127.0.0.1:50052"),` above `// pod:attach:config-test-env`
 
-   The variables are now required, like those of the first upstream.
+   The variables are now required.
 
 6. Connect it in `crates/service/src/lib.rs`:
    - import `domain::greeting::Profiles` and `externals::profile::ProfileAdapter`
-   - in `app`, add `let profiles = ProfileAdapter::new(service_name, &config.profile)?;` and pass
-     `Arc::new(profiles)` to `app_with` after `Arc::new(upstream)`
-   - in `app_with`, add the parameter `profiles: Arc<dyn Profiles>` after `upstream`, and pass it to
+   - in `add_greeting`, add the parameter `profiles: Arc<dyn Profiles>`, and pass it to
      `GreetingService::new(profiles)`
+   - in `app`, above the call of `add_greeting`, add
+     `let profiles = ProfileAdapter::new(service_name, &config.profile)?;`, and pass
+     `Arc::new(profiles)` to `add_greeting`
 
    Do not add a health check for it; see [Health](#health).
 
-7. Repair the tests, which now need a fake for the new port. Add this to
-   `crates/service/tests/service/support.rs`, and import `service::domain::greeting::{Name, Profiles}`
-   there:
+7. Repair the test of the previous recipe, which now needs a fake for the new port. Add this to
+   `crates/service/tests/service/greeting.rs`, and import `pod_core::{RequestMeta, Result}`,
+   `service::domain::greeting::{Name, Profiles}`, and `std::sync::Arc` there:
 
    ```rust
    /// Knows no nicknames.
@@ -412,69 +420,79 @@ The example continues the previous recipe: a profile service knows the nicknames
    }
    ```
 
-   Pass `Arc::new(NoProfiles)` to every call of `app_with` below `crates/service/tests/`; the compiler
-   lists them. `request_logs.rs` is a separate test program, so copy the fake into it.
+   Pass `Arc::new(NoProfiles)` to `add_greeting`.
 
-   In `crates/service/tests/binary.rs`, the test `both_modes_serve_and_stop_on_signals` starts the real
-   service. Set `EXTERNAL_PROFILE_TRANSPORT` and `EXTERNAL_PROFILE_ENDPOINT` there to the same values as
-   the variables of the upstream.
+   The tests in `crates/service/tests/binary/` start the real service. Give it the new settings in
+   `service_env` in `crates/service/tests/binary.rs`, above `// pod:attach:binary-test-env`:
 
-8. Extend the local stack, so that the dependency exists without the real service.
+   ```rust
+           ("EXTERNAL_PROFILE_TRANSPORT", "grpc".into()),
+           ("EXTERNAL_PROFILE_ENDPOINT", "http://127.0.0.1:1".into()),
+   ```
 
-   - `crates/service/src/mock_upstream.rs` answers over both transports. Import
-     `generated::external::profile::{profile_service_server::{ProfileService, ProfileServiceServer},
-     GetNicknameRequest, GetNicknameResponse}` and `axum::routing::get`, add these two lines to `app`
-     before `.build()`, and add the code below them to the file:
-
-     ```rust
-             .http(Router::new().route("/v1/profiles/{name}/nickname", get(nickname_http)))
-             .grpc(ProfileServiceServer::new(MockUpstream))
-     ```
-
-     ```rust
-     fn nickname() -> GetNicknameResponse {
-         GetNicknameResponse {
-             nickname: "Countess".into(),
-         }
-     }
-
-     async fn nickname_http(request: Request) -> Response {
-         record_http_operation("GET /v1/profiles/{name}/nickname");
-         HttpRequest::new(request).respond(Ok(nickname()))
-     }
-
-     #[tonic::async_trait]
-     impl ProfileService for MockUpstream {
-         async fn get_nickname(
-             &self,
-             request: tonic::Request<GetNicknameRequest>,
-         ) -> Result<tonic::Response<GetNicknameResponse>, tonic::Status> {
-             grpc_respond(&grpc_meta(&request), Ok(nickname()))
-         }
-     }
-     ```
+8. Extend the local stack, so that the dependency exists without the real service. This needs a stand-in
+   that answers the RPC with a fixed message. Write a small server, or copy the one of the example from
+   the template repository, and give it the port 50052 on this machine. If it runs in a container, add it
+   above `# pod:attach:compose-services` in `.agi/verification/docker-compose.yml`; below, the container
+   is called `profile`.
 
    - `.agi/verification/scripts/run-local.sh`: above the comment `# pod:attach:local-env`, add
 
      ```bash
-     export EXTERNAL_PROFILE_TRANSPORT="$EXTERNAL_UPSTREAM_TRANSPORT"
-     export EXTERNAL_PROFILE_ENDPOINT="$EXTERNAL_UPSTREAM_ENDPOINT"
+     export EXTERNAL_PROFILE_TRANSPORT=grpc
+     export EXTERNAL_PROFILE_ENDPOINT="http://127.0.0.1:${PROFILE_GRPC_PORT:-50052}"
      ```
 
      Always assign the endpoint like this, so that a value from your shell cannot be used.
 
-   - `.agi/verification/scripts/test-run-local.sh`: a bad `UPSTREAM_GRPC_PORT` now affects two variables,
-     and the test expects their names in alphabetical order. Change its line to
-
-     ```bash
-     refuses UPSTREAM_GRPC_PORT=1@evil.com "EXTERNAL_PROFILE_ENDPOINT, EXTERNAL_UPSTREAM_ENDPOINT"
-     ```
-
    - `.agi/verification/docker-compose.yml`: above the comment `# pod:attach:compose-env`, add
 
      ```yaml
-           EXTERNAL_PROFILE_TRANSPORT: ${UPSTREAM_TRANSPORT:-grpc}
-           EXTERNAL_PROFILE_ENDPOINT: http://mock-upstream:${UPSTREAM_CONTAINER_PORT:-50051}
+           EXTERNAL_PROFILE_TRANSPORT: grpc
+           EXTERNAL_PROFILE_ENDPOINT: http://profile:50051
      ```
+
+   <!-- pod:example:start -->
+   While the example is there, its mock upstream can answer instead, but it is removed with the example.
+   In both files, then use the values of the `EXTERNAL_UPSTREAM_` variables. In
+   `.agi/verification/scripts/test-run-local.sh`, a bad `UPSTREAM_GRPC_PORT` then affects two variables:
+
+   ```bash
+   refuses UPSTREAM_GRPC_PORT=1@evil.com "EXTERNAL_PROFILE_ENDPOINT, EXTERNAL_UPSTREAM_ENDPOINT"
+   ```
+
+   Let `crates/service/src/mock_upstream.rs` answer over both transports. Import
+   `generated::external::profile::{profile_service_server::{ProfileService, ProfileServiceServer},
+   GetNicknameRequest, GetNicknameResponse}` and `axum::routing::get`, add these two lines to `app`
+   before `.build()`, and add the code below them to the file:
+
+   ```rust
+           .http(Router::new().route("/v1/profiles/{name}/nickname", get(nickname_http)))
+           .grpc(ProfileServiceServer::new(MockUpstream))
+   ```
+
+   ```rust
+   fn nickname() -> GetNicknameResponse {
+       GetNicknameResponse {
+           nickname: "Countess".into(),
+       }
+   }
+
+   async fn nickname_http(request: Request) -> Response {
+       record_http_operation("GET /v1/profiles/{name}/nickname");
+       HttpRequest::new(request).respond(Ok(nickname()))
+   }
+
+   #[tonic::async_trait]
+   impl ProfileService for MockUpstream {
+       async fn get_nickname(
+           &self,
+           request: tonic::Request<GetNicknameRequest>,
+       ) -> Result<tonic::Response<GetNicknameResponse>, tonic::Status> {
+           grpc_respond(&grpc_meta(&request), Ok(nickname()))
+       }
+   }
+   ```
+   <!-- pod:example:end -->
 
 9. Run `cargo fmt --all`, `scripts/check.sh`, and `.agi/verification/scripts/verify-e2e.sh`.

@@ -25,7 +25,7 @@ pub struct Args {
     /// Address of the gRPC server, such as http://127.0.0.1:50051.
     #[arg(long)]
     endpoint: String,
-    /// Full name of the method, such as pod.api.echo.v1.EchoService/Echo.
+    /// Full name of the method, such as pod.api.greeting.v1.GreetingService/Greet.
     #[arg(long)]
     method: String,
     /// The request message in Protobuf's JSON format.

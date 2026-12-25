@@ -264,11 +264,8 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
             },
             timeout: Duration::from_secs(5),
         };
-        let app = service::app_with(
-            "echo",
-            Arc::new(UpstreamAdapter::new("echo", &config).unwrap()),
-            vec![],
-        );
+        let adapter = UpstreamAdapter::new("echo", &config).unwrap();
+        let app = service::add_echo(App::builder("echo"), Arc::new(adapter)).build();
         let listeners = Listeners::bind(
             "127.0.0.1:0".parse().unwrap(),
             "127.0.0.1:0".parse().unwrap(),

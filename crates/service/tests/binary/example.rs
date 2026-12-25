@@ -1,90 +1,50 @@
-use super::{startup, BINARY, PATIENCE};
+use super::runtime::{command, fails_to_start, Process};
 use serde_json::{json, Value};
-use std::process::{ExitStatus, Stdio};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader, Lines},
-    process::{Child, ChildStdout, Command},
-    time::timeout,
-};
 
-fn command(mode: &str, env: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(BINARY);
-    command
-        .args(["--mode", mode])
-        .env_clear()
-        .env("HTTP_ADDR", "127.0.0.1:0")
-        .env("GRPC_ADDR", "127.0.0.1:0")
-        .envs(env.iter().copied())
-        .stdout(Stdio::piped())
-        .kill_on_drop(true);
-    command
-}
-
-struct Process {
-    child: Child,
-    logs: Lines<BufReader<ChildStdout>>,
-    http: String,
-    grpc: String,
-}
-
-impl Process {
-    /// Start the binary and wait until it logs the addresses it listens on.
-    async fn start(mode: &str, env: &[(&str, &str)]) -> Self {
-        let mut child = command(mode, env).spawn().unwrap();
-        let mut logs = BufReader::new(child.stdout.take().unwrap()).lines();
-        let fields = loop {
-            let line = timeout(PATIENCE, logs.next_line()).await.unwrap().unwrap();
-            let line: Value = serde_json::from_str(&line.expect("exited early")).unwrap();
-            if line["fields"]["message"] == "listening" {
-                break line["fields"].clone();
-            }
-        };
-        let endpoint = |name: &str| format!("http://{}", fields[name].as_str().unwrap());
-        Self {
-            http: endpoint("http_addr"),
-            grpc: endpoint("grpc_addr"),
-            child,
-            logs,
-        }
-    }
-
-    async fn signal(&self, signal: &str) {
-        let pid = self.child.id().unwrap().to_string();
-        let sent = Command::new("kill").args([signal, &pid]).status().await;
-        assert!(sent.unwrap().success());
-    }
-
-    /// Signal the process, and return its exit status and remaining logs.
-    async fn stop(mut self, signal: &str) -> (ExitStatus, String) {
-        self.signal(signal).await;
-        let status = timeout(PATIENCE, self.child.wait()).await.unwrap().unwrap();
-        let mut logs = String::new();
-        let mut rest = self.logs.into_inner();
-        rest.read_to_string(&mut logs).await.unwrap();
-        (status, logs)
-    }
+async fn start_mock() -> Process {
+    // It needs no EXTERNAL_* settings.
+    let mut command = command(&[("SERVICE_NAME", "mock")]);
+    command.args(["--mode", "mock-upstream"]);
+    Process::start(command).await
 }
 
 #[tokio::test]
 async fn the_mock_upstream_stops_on_either_signal() {
     for signal in ["-TERM", "-INT"] {
-        let mock = Process::start(startup().0, &[]).await;
-        let response = reqwest::get(format!("{}/readyz", mock.http)).await;
+        let mock = start_mock().await;
+        let response = reqwest::get(mock.url("http_addr") + "/readyz").await;
         assert_eq!(response.unwrap().status(), 200);
-        let (status, logs) = mock.stop(signal).await;
+        mock.signal(signal).await;
+        let (status, logs) = mock.finish().await;
         assert!(status.success(), "{status}: {logs}");
     }
 }
 
-attached_example_test! { both_modes_serve_and_stop_on_signals {
-    // The mock needs no EXTERNAL_* settings.
-    let mock = Process::start(startup().0, &[("SERVICE_NAME", "mock")]).await;
-    for (transport, endpoint, signal) in
-        [("http", &mock.http, "-TERM"), ("grpc", &mock.grpc, "-INT")]
-    {
-        let service = example_service!(transport, endpoint);
+#[tokio::test]
+async fn invalid_upstream_settings_are_reported_without_values() {
+    let logs = fails_to_start(command(&[
+        ("HTTP_ADDR", "nowhere"),
+        ("EXTERNAL_UPSTREAM_TRANSPORT", "carrier-pigeon"),
+        ("EXTERNAL_UPSTREAM_ENDPOINT", "ftp://user:hunter2@host"),
+    ]))
+    .await;
+    for name in ["HTTP_ADDR", "UPSTREAM_TRANSPORT", "UPSTREAM_ENDPOINT"] {
+        assert!(logs.contains(name), "missing {name} in: {logs}");
+    }
+    assert!(!logs.contains("hunter2"), "{logs}");
+}
+
+service_test! { both_modes_serve_and_stop_on_signals {
+    let mock = start_mock().await;
+    for (transport, address, signal) in [("http", "http_addr", "-TERM"), ("grpc", "grpc_addr", "-INT")] {
+        let service = Process::start_service(&[
+            ("SERVICE_NAME", "echo"),
+            ("EXTERNAL_UPSTREAM_TRANSPORT", transport),
+            ("EXTERNAL_UPSTREAM_ENDPOINT", &mock.url(address)),
+        ])
+        .await;
         let response = reqwest::Client::new()
-            .post(format!("{}/v1/echo", service.http))
+            .post(service.url("http_addr") + "/v1/echo")
             .header("x-request-id", "r-1")
             .json(&json!({ "message": "hi", "forwardUpstream": true }))
             .send()
@@ -95,12 +55,13 @@ attached_example_test! { both_modes_serve_and_stop_on_signals {
         assert_eq!(body["requestId"], "r-1");
         assert_eq!(body["callerService"], "echo");
 
-        let (status, logs) = service.stop(signal).await;
+        service.signal(signal).await;
+        let (status, logs) = service.finish().await;
         assert!(status.success(), "{status}: {logs}");
         assert!(logs.contains(r#""request_id":"r-1""#), "{logs}");
     }
-    let (status, logs) = mock.stop("-TERM").await;
+    mock.signal("-TERM").await;
+    let (status, logs) = mock.finish().await;
     assert!(status.success(), "{status}: {logs}");
     assert!(logs.contains(r#""request_id":"r-1""#), "{logs}");
-}
-}
+}}
