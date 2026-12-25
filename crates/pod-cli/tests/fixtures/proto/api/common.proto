@@ -1,0 +1,12 @@
+syntax = "proto3";
+package fixture.common.v1;
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_BOOK = 1;
+}
+
+message Money {
+  int64 units = 1;
+  string currency = 2;
+}

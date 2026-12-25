@@ -1,0 +1,27 @@
+syntax = "proto3";
+package fixture.inventory.v1;
+
+import "api/catalog.proto";
+import "google/api/annotations.proto";
+
+// Mirrors CatalogService, so its HTTP client can call the generated catalog router.
+service InventoryService {
+  rpc GetItem(fixture.catalog.v1.GetItemRequest) returns (fixture.catalog.v1.GetItemRequest) {
+    option (google.api.http) = { get: "/v1/items/{id}" };
+  }
+  rpc ReplaceItem(fixture.catalog.v1.Item) returns (fixture.catalog.v1.Item) {
+    option (google.api.http) = { put: "/v1/items/{id}" body: "*" };
+  }
+  rpc UpdateItem(fixture.catalog.v1.UpdateItemRequest) returns (fixture.catalog.v1.UpdateItemRequest) {
+    option (google.api.http) = { patch: "/v1/items/{id}" body: "item" };
+  }
+  rpc DeleteItem(fixture.catalog.v1.DeleteItemRequest) returns (fixture.catalog.v1.DeleteItemRequest) {
+    option (google.api.http) = { delete: "/v1/items/{self}" };
+  }
+  rpc Type(fixture.catalog.v1.Keywords) returns (fixture.catalog.v1.Keywords) {
+    option (google.api.http) = { get: "/v1/type/{type}/{match}" };
+  }
+  rpc Ping(fixture.catalog.v1.Nothing) returns (fixture.catalog.v1.Nothing) {
+    option (google.api.http) = { get: "/v1/ping" };
+  }
+}

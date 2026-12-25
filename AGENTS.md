@@ -1,0 +1,97 @@
+# Guide for agents
+
+A Rust service with HTTP (axum) and gRPC (tonic) APIs that are generated from Protobuf contracts.
+[README.md](README.md) explains the setup.
+
+## Hard rules
+
+- Never edit `crates/service/src/generated/` by hand. Change `proto/` and run `proto gen`.
+- Verify only against localhost, through `.agi/verification/scripts/run-local.sh` and
+  `.agi/verification/scripts/verify-e2e.sh`. Never point them at a shared environment.
+- Never log secrets or put them in errors. That includes tokens, passwords, and the values of
+  `DATABASE_URL`, `REDIS_URL`, and `EXTERNAL_*_ENDPOINT`.
+- Run `scripts/check.sh` before you finish, and fix what it reports. Do not weaken a check.
+- Never stop containers or programs that you did not start, even if they use a port you need. Choose
+  [other ports](.agents/skills/local-e2e-verification/SKILL.md#ports).
+
+## Commands
+
+Run them from the repository root.
+
+| Command | Purpose |
+|---|---|
+| `scripts/check.sh` | format, lints, tests, and freshness of the generated code |
+| `cargo test --locked -p service` | only the tests of the service |
+| `cargo run -p pod-cli -- proto gen` | regenerate the code after changing `proto/` |
+| `cargo run -p pod-cli -- proto check` | fail if the generated code is stale |
+| `cargo run -p pod-cli -- attach postgres` | add PostgreSQL; `attach redis` adds Redis, `attach --list` shows both |
+| `.agi/verification/scripts/stack.sh up -d --build --wait` | start the local stack; `stack.sh down -v` removes it |
+| `.agi/verification/scripts/run-local.sh` | run the service against the local stack |
+| `.agi/verification/scripts/verify-e2e.sh` | build the image and test it in containers |
+
+GitHub Actions runs two workflows on pull requests and on pushes to `master`. Test runs
+`scripts/check.sh`, the ignored attach compile tests, and `verify-e2e.sh`. Build compiles the workspace
+in release mode and builds the container image, without publishing it.
+
+If cargo reports that a package `requires rustc 1.89` or newer, a Homebrew cargo is first on the `PATH`.
+Run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+## Map
+
+| Path | Contents |
+|---|---|
+| `proto/api/`, `proto/external/` | contracts that this service serves, and that it calls |
+| `crates/service/` | the service |
+| `crates/pod-core/` | shared runtime: request metadata, errors, logging, client and server helpers |
+| `crates/pod-cli/` | the tools: code generation, `attach`, `init`, `smoke` |
+| `.agi/verification/` | the local stack and its scripts |
+| `docs/plans/` | history of the design; where it differs from the code, the code is right |
+
+A request passes through these modules of `crates/service/src/`:
+
+```text
+transport -> generated/api -> controllers -> service -> domain (types and port traits)
+                                                           ^
+                                          externals, persistence (implement the ports)
+```
+
+- `domain` uses only `pod-core` and general-purpose crates. It must not use the other modules, axum,
+  tonic, reqwest, sqlx, or redis.
+- `service` uses `domain` and `pod-core`. It reaches other systems only through the port traits.
+- `controllers` translate between generated types and domain types. They contain no business rules.
+- `externals` and `persistence` implement the port traits. Only `lib.rs` connects them to `service`.
+
+`crates/service/tests/dependency_rules.rs` checks the first two rules.
+
+## Where new code goes
+
+Paths are below `crates/service/`, except for `proto/`.
+
+| What | Where |
+|---|---|
+| Incoming RPC | contract in `proto/api/`, implementation in `src/controllers/`, wiring in `app_with` in `src/lib.rs` |
+| Business rule | `src/service/` |
+| Domain type or its validation | `src/domain/` |
+| Outgoing call | contract in `proto/external/`, port trait in `src/domain/`, adapter in `src/externals/` |
+| Persistence query | port trait in `src/domain/`, implementation in `src/persistence/` |
+| Migration | next number in `migrations/`, after `attach postgres` |
+| Setting | `src/config.rs` |
+
+## Skills
+
+Read the matching one before you start; they contain complete recipes.
+
+- [repo-architecture](.agents/skills/repo-architecture/SKILL.md): layers, health, adding an incoming
+  RPC or an outgoing dependency.
+- [proto-and-attach](.agents/skills/proto-and-attach/SKILL.md): supported annotations, the JSON format,
+  attaching databases, migrations, adding a repository.
+- [local-e2e-verification](.agents/skills/local-e2e-verification/SKILL.md): running, calling, and
+  debugging the service locally.
+
+## Trusted headers
+
+The service believes the headers `x-actor-id`, `x-actor-roles`, and `x-tenant-id`, and the gRPC metadata
+of the same names. It does not authenticate anyone. A gateway in front of it must remove these headers
+from outside requests and set them itself after authentication; otherwise any caller can act as any
+user. Without `x-actor-id`, `RequestMeta::actor` is `None` and the other two are ignored.
+`x-caller-service` is not proof of identity either.
