@@ -9,7 +9,8 @@ A Rust service with HTTP (axum) and gRPC (tonic) APIs that are generated from Pr
 - Verify only against localhost, through `.agi/verification/scripts/run-local.sh` and
   `.agi/verification/scripts/verify-e2e.sh`. Never point them at a shared environment.
 - Never log secrets or put them in errors. That includes tokens, passwords, and the values of
-  `DATABASE_URL`, `REDIS_URL`, and `EXTERNAL_*_ENDPOINT`.
+  `DATABASE_URL`, `REDIS_URL`, `EXTERNAL_*_ENDPOINT`, and `OTEL_EXPORTER_OTLP_*`. The same applies to
+  metrics and traces.
 - Run `scripts/check.sh` before you finish, and fix what it reports. Do not weaken a check.
 - Never stop containers or programs that you did not start, even if they use a port you need. Choose
   [other ports](.agents/skills/local-e2e-verification/SKILL.md#ports).
@@ -45,7 +46,7 @@ Run `export PATH="$HOME/.cargo/bin:$PATH"`.
 |---|---|
 | `proto/api/`, `proto/external/` | contracts that this service serves, and that it calls |
 | `crates/service/` | the service |
-| `crates/pod-core/` | shared runtime: request metadata, errors, logging, client and server helpers |
+| `crates/pod-core/` | shared runtime: request metadata, errors, logging, telemetry, client and server helpers |
 | `crates/pod-cli/` | the tools: code generation, `attach`, `init`, `smoke` |
 | `.agi/verification/` | the local stack and its scripts |
 | `docs/plans/` | history of the design; where it differs from the code, the code is right |

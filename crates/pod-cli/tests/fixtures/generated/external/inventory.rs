@@ -63,93 +63,96 @@ pub mod inventory_service {
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::GetItemRequest,
         ) -> Result<super::super::super::catalog::v1::GetItemRequest> {
-            let mut client = self.client.clone();
-            let request = self.config.grpc_request(meta, req);
-            self.config
-                .grpc_call(client.get_item(request))
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/GetItem",
+                    |meta| async move {
+                        let mut client = self.client.clone();
+                        let request = self.config.grpc_request(&meta, req);
+                        self.config.grpc_call(client.get_item(request)).await
+                    },
+                )
                 .await
-                .map_err(|error| {
-                    error.with_upstream("fixture.inventory.v1.InventoryService/GetItem")
-                })
         }
         async fn replace_item(
             &self,
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::Item,
         ) -> Result<super::super::super::catalog::v1::Item> {
-            let mut client = self.client.clone();
-            let request = self.config.grpc_request(meta, req);
-            self.config
-                .grpc_call(client.replace_item(request))
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/ReplaceItem",
+                    |meta| async move {
+                        let mut client = self.client.clone();
+                        let request = self.config.grpc_request(&meta, req);
+                        self.config.grpc_call(client.replace_item(request)).await
+                    },
+                )
                 .await
-                .map_err(|error| {
-                    error
-                        .with_upstream(
-                            "fixture.inventory.v1.InventoryService/ReplaceItem",
-                        )
-                })
         }
         async fn update_item(
             &self,
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::UpdateItemRequest,
         ) -> Result<super::super::super::catalog::v1::UpdateItemRequest> {
-            let mut client = self.client.clone();
-            let request = self.config.grpc_request(meta, req);
-            self.config
-                .grpc_call(client.update_item(request))
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/UpdateItem",
+                    |meta| async move {
+                        let mut client = self.client.clone();
+                        let request = self.config.grpc_request(&meta, req);
+                        self.config.grpc_call(client.update_item(request)).await
+                    },
+                )
                 .await
-                .map_err(|error| {
-                    error
-                        .with_upstream(
-                            "fixture.inventory.v1.InventoryService/UpdateItem",
-                        )
-                })
         }
         async fn delete_item(
             &self,
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::DeleteItemRequest,
         ) -> Result<super::super::super::catalog::v1::DeleteItemRequest> {
-            let mut client = self.client.clone();
-            let request = self.config.grpc_request(meta, req);
-            self.config
-                .grpc_call(client.delete_item(request))
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/DeleteItem",
+                    |meta| async move {
+                        let mut client = self.client.clone();
+                        let request = self.config.grpc_request(&meta, req);
+                        self.config.grpc_call(client.delete_item(request)).await
+                    },
+                )
                 .await
-                .map_err(|error| {
-                    error
-                        .with_upstream(
-                            "fixture.inventory.v1.InventoryService/DeleteItem",
-                        )
-                })
         }
         async fn r#type(
             &self,
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::Keywords,
         ) -> Result<super::super::super::catalog::v1::Keywords> {
-            let mut client = self.client.clone();
-            let request = self.config.grpc_request(meta, req);
-            self.config
-                .grpc_call(client.r#type(request))
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/Type",
+                    |meta| async move {
+                        let mut client = self.client.clone();
+                        let request = self.config.grpc_request(&meta, req);
+                        self.config.grpc_call(client.r#type(request)).await
+                    },
+                )
                 .await
-                .map_err(|error| {
-                    error.with_upstream("fixture.inventory.v1.InventoryService/Type")
-                })
         }
         async fn ping(
             &self,
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::Nothing,
         ) -> Result<super::super::super::catalog::v1::Nothing> {
-            let mut client = self.client.clone();
-            let request = self.config.grpc_request(meta, req);
-            self.config
-                .grpc_call(client.ping(request))
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/Ping",
+                    |meta| async move {
+                        let mut client = self.client.clone();
+                        let request = self.config.grpc_request(&meta, req);
+                        self.config.grpc_call(client.ping(request)).await
+                    },
+                )
                 .await
-                .map_err(|error| {
-                    error.with_upstream("fixture.inventory.v1.InventoryService/Ping")
-                })
         }
     }
     #[derive(Clone)]
@@ -171,23 +174,23 @@ pub mod inventory_service {
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::GetItemRequest,
         ) -> Result<super::super::super::catalog::v1::GetItemRequest> {
-            let result: Result<_> = async {
-                let path_id = path_value("id", Some(&req.id))?;
-                self.client
-                    .request(meta, Method::GET, &format!("/v1/items/{path_id}"))
-                    .query("shelf", Some(&req.shelf))
-                    .query("pageSize", Some(&req.page_size))
-                    .query("verbose", req.verbose.as_ref())
-                    .query("customLabel", Some(&req.label))
-                    .query("ratio", Some(&req.ratio))
-                    .send()
-                    .await
-            }
-                .await;
-            result
-                .map_err(|error| {
-                    error.with_upstream("fixture.inventory.v1.InventoryService/GetItem")
-                })
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/GetItem",
+                    |meta| async move {
+                        let path_id = path_value("id", Some(&req.id))?;
+                        self.client
+                            .request(&meta, Method::GET, &format!("/v1/items/{path_id}"))
+                            .query("shelf", Some(&req.shelf))
+                            .query("pageSize", Some(&req.page_size))
+                            .query("verbose", req.verbose.as_ref())
+                            .query("customLabel", Some(&req.label))
+                            .query("ratio", Some(&req.ratio))
+                            .send()
+                            .await
+                    },
+                )
+                .await
         }
         /// PUT /v1/items/{id}
         async fn replace_item(
@@ -195,22 +198,19 @@ pub mod inventory_service {
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::Item,
         ) -> Result<super::super::super::catalog::v1::Item> {
-            let result: Result<_> = async {
-                let path_id = path_value("id", Some(&req.id))?;
-                self.client
-                    .request(meta, Method::PUT, &format!("/v1/items/{path_id}"))
-                    .json(&req)?
-                    .send()
-                    .await
-            }
-                .await;
-            result
-                .map_err(|error| {
-                    error
-                        .with_upstream(
-                            "fixture.inventory.v1.InventoryService/ReplaceItem",
-                        )
-                })
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/ReplaceItem",
+                    |meta| async move {
+                        let path_id = path_value("id", Some(&req.id))?;
+                        self.client
+                            .request(&meta, Method::PUT, &format!("/v1/items/{path_id}"))
+                            .json(&req)?
+                            .send()
+                            .await
+                    },
+                )
+                .await
         }
         /// PATCH /v1/items/{id}
         async fn update_item(
@@ -218,23 +218,24 @@ pub mod inventory_service {
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::UpdateItemRequest,
         ) -> Result<super::super::super::catalog::v1::UpdateItemRequest> {
-            let result: Result<_> = async {
-                let path_id = path_value("id", req.id.as_ref())?;
-                self.client
-                    .request(meta, Method::PATCH, &format!("/v1/items/{path_id}"))
-                    .query("dryRun", Some(&req.dry_run))
-                    .json(&req.item)?
-                    .send()
-                    .await
-            }
-                .await;
-            result
-                .map_err(|error| {
-                    error
-                        .with_upstream(
-                            "fixture.inventory.v1.InventoryService/UpdateItem",
-                        )
-                })
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/UpdateItem",
+                    |meta| async move {
+                        let path_id = path_value("id", req.id.as_ref())?;
+                        self.client
+                            .request(
+                                &meta,
+                                Method::PATCH,
+                                &format!("/v1/items/{path_id}"),
+                            )
+                            .query("dryRun", Some(&req.dry_run))
+                            .json(&req.item)?
+                            .send()
+                            .await
+                    },
+                )
+                .await
         }
         /// DELETE /v1/items/{self}
         async fn delete_item(
@@ -242,21 +243,22 @@ pub mod inventory_service {
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::DeleteItemRequest,
         ) -> Result<super::super::super::catalog::v1::DeleteItemRequest> {
-            let result: Result<_> = async {
-                let path_self_ = path_value("self", Some(&req.self_))?;
-                self.client
-                    .request(meta, Method::DELETE, &format!("/v1/items/{path_self_}"))
-                    .send()
-                    .await
-            }
-                .await;
-            result
-                .map_err(|error| {
-                    error
-                        .with_upstream(
-                            "fixture.inventory.v1.InventoryService/DeleteItem",
-                        )
-                })
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/DeleteItem",
+                    |meta| async move {
+                        let path_self_ = path_value("self", Some(&req.self_))?;
+                        self.client
+                            .request(
+                                &meta,
+                                Method::DELETE,
+                                &format!("/v1/items/{path_self_}"),
+                            )
+                            .send()
+                            .await
+                    },
+                )
+                .await
         }
         /// GET /v1/type/{type}/{match}
         async fn r#type(
@@ -264,24 +266,24 @@ pub mod inventory_service {
             meta: &RequestMeta,
             req: super::super::super::catalog::v1::Keywords,
         ) -> Result<super::super::super::catalog::v1::Keywords> {
-            let result: Result<_> = async {
-                let path_type = path_value("type", Some(&req.r#type))?;
-                let path_match = path_value("match", Some(&req.r#match))?;
-                self.client
-                    .request(
-                        meta,
-                        Method::GET,
-                        &format!("/v1/type/{path_type}/{path_match}"),
-                    )
-                    .query("async", Some(&req.r#async))
-                    .send()
-                    .await
-            }
-                .await;
-            result
-                .map_err(|error| {
-                    error.with_upstream("fixture.inventory.v1.InventoryService/Type")
-                })
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/Type",
+                    |meta| async move {
+                        let path_type = path_value("type", Some(&req.r#type))?;
+                        let path_match = path_value("match", Some(&req.r#match))?;
+                        self.client
+                            .request(
+                                &meta,
+                                Method::GET,
+                                &format!("/v1/type/{path_type}/{path_match}"),
+                            )
+                            .query("async", Some(&req.r#async))
+                            .send()
+                            .await
+                    },
+                )
+                .await
         }
         /// GET /v1/ping
         async fn ping(
@@ -289,14 +291,14 @@ pub mod inventory_service {
             meta: &RequestMeta,
             _req: super::super::super::catalog::v1::Nothing,
         ) -> Result<super::super::super::catalog::v1::Nothing> {
-            let result: Result<_> = async {
-                self.client.request(meta, Method::GET, "/v1/ping").send().await
-            }
-                .await;
-            result
-                .map_err(|error| {
-                    error.with_upstream("fixture.inventory.v1.InventoryService/Ping")
-                })
+            pod_core::client::call(
+                    meta,
+                    "fixture.inventory.v1.InventoryService/Ping",
+                    |meta| async move {
+                        self.client.request(&meta, Method::GET, "/v1/ping").send().await
+                    },
+                )
+                .await
         }
     }
     /// Uses the transport selected by configuration.

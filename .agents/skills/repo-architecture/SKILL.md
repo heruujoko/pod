@@ -18,8 +18,8 @@ To store data in PostgreSQL, see [proto-and-attach](../proto-and-attach/SKILL.md
 Paths are below `crates/service/src/`.
 
 1. `transport/` accepts the request on the HTTP or gRPC port. A layer from `pod-core` reads the
-   metadata headers into a `RequestMeta`, opens a log span, and returns `x-request-id` with the
-   response.
+   metadata headers into a `RequestMeta`, opens a log span, measures the request, and returns
+   `x-request-id` with the response.
 2. `generated/api/` decodes the request and calls the controller. Both transports call the same
    method.
 3. `controllers/` turns the Protobuf request into domain types, which rejects invalid input, and
@@ -47,6 +47,18 @@ See [upstream errors](../../../AGENTS.md#upstream-errors).
 body. Over gRPC a shorter deadline of the caller wins. A stream that has started is not cut off. A panic
 in a handler gives the caller a generic internal error; the log has its location, but not its text.
 
+## Telemetry
+
+`pod_core::telemetry` exports [metrics and traces](../../../README.md#metrics-and-traces); only `main.rs`
+starts it. The request layer and the generated clients measure every request and outgoing call, so your code
+needs nothing for that. Names come from HTTP routes and from the Protobuf contracts. Callers can send any
+path, so one without a handler is reported as `unmatched`; so are gRPC services without a contract in
+`proto/`. Never add request values, error texts, or anything else that a caller or upstream chooses to an
+attribute.
+
+`RequestMeta::traceparent` names a span of this service, with the trace ID and the sampled flag of the
+caller. This also works without an exporter.
+
 ## Health
 
 - `GET /healthz` only says that the process answers.
@@ -57,9 +69,10 @@ in a handler gives the caller a generic internal error; the log has its location
 - `/readyz` runs the checks on each request. gRPC health is updated every 2 seconds, and immediately
   when a stop signal arrives.
 - On a stop signal, readiness fails immediately. The service keeps accepting requests for
-  `SHUTDOWN_DELAY_MS` (default 2000), then stops accepting and drains requests for up to 6 seconds.
-  A second stop signal skips the remaining delay. Set the platform stop timeout longer than the delay
-  plus the drain. With Kubernetes' default `terminationGracePeriodSeconds` of 30, a delay of about
+  `SHUTDOWN_DELAY_MS` (default 2000), then stops accepting and drains requests for up to 6 seconds,
+  and exports the remaining telemetry for up to 1 second.
+  A second stop signal skips the remaining delay. Set the platform stop timeout longer than all three
+  together. With Kubernetes' default `terminationGracePeriodSeconds` of 30, a delay of about
   5 to 10 seconds is reasonable; no preStop sleep is needed.
 - PostgreSQL is required at startup, because migrations run then: the process exits if it cannot
   connect. Redis is not: the process starts, and is not ready until Redis answers.

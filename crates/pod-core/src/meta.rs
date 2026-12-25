@@ -21,6 +21,7 @@ pub struct Actor {
 pub struct RequestMeta {
     pub request_id: String,
     pub trace_id: String,
+    /// The context for outgoing calls. It names a span of this service, never that of the caller.
     pub traceparent: Option<String>,
     pub caller_service: Option<String>,
     pub actor: Option<Actor>,
@@ -52,6 +53,11 @@ fn valid_traceparent(s: &str) -> bool {
         && parts[2].bytes().any(|b| b != b'0')
 }
 
+/// The trace context that the caller sent, if it is valid.
+pub(crate) fn caller_traceparent(headers: &HeaderMap) -> Option<String> {
+    value(headers, "traceparent").filter(|s| valid_traceparent(s))
+}
+
 impl RequestMeta {
     pub fn from_metadata(metadata: &tonic::metadata::MetadataMap) -> Self {
         Self::from_headers(&metadata.clone().into_headers(), TransportKind::Grpc)
@@ -67,18 +73,13 @@ impl RequestMeta {
         let request_id = value(headers, "x-request-id")
             .filter(|v| v.len() <= 128 && v.is_ascii())
             .unwrap_or_else(|| Uuid::now_v7().to_string());
-        let incoming_trace = value(headers, "traceparent").filter(|s| valid_traceparent(s));
-        let trace_id = incoming_trace
-            .as_ref()
-            .map(|s| s[3..35].to_owned())
-            .unwrap_or_else(|| Uuid::now_v7().simple().to_string());
-        let traceparent = incoming_trace.or_else(|| {
-            Some(format!(
-                "00-{}-{}-01",
-                trace_id,
-                &Uuid::now_v7().simple().to_string()[16..]
-            ))
-        });
+        let caller = caller_traceparent(headers);
+        let (trace_id, flags) = match &caller {
+            Some(caller) => (caller[3..35].to_owned(), &caller[53..]),
+            None => (Uuid::now_v7().simple().to_string(), "01"),
+        };
+        let span_id = &Uuid::now_v7().simple().to_string()[16..];
+        let traceparent = Some(format!("00-{trace_id}-{span_id}-{flags}"));
         let mut baggage = BTreeMap::new();
         for (key, val) in headers {
             let Some(suffix) = key.as_str().strip_prefix("x-baggage-") else {

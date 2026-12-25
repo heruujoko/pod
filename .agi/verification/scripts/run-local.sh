@@ -34,6 +34,9 @@ export LOG_FORMAT="${LOG_FORMAT:-pretty}"
 # A proxy would receive the calls meant for this machine.
 export NO_PROXY="127.0.0.1,localhost,::1" no_proxy="127.0.0.1,localhost,::1"
 
+# A collector configured in the shell may be shared.
+unset OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_{TRACES,METRICS}_ENDPOINT
+
 # Always override the endpoints: values inherited from the shell may point to a shared environment.
 # pod:example:start
 export EXTERNAL_UPSTREAM_TRANSPORT="${UPSTREAM_TRANSPORT:-grpc}"

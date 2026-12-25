@@ -24,8 +24,14 @@ pub fn check(vars: impl IntoIterator<Item = (OsString, OsString)>) -> Result<()>
 }
 
 fn is_dependency(name: &str) -> bool {
-    matches!(name, "DATABASE_URL" | "REDIS_URL")
-        || (name.starts_with("EXTERNAL_") && name.ends_with("_ENDPOINT"))
+    matches!(
+        name,
+        "DATABASE_URL"
+            | "REDIS_URL"
+            | "OTEL_EXPORTER_OTLP_ENDPOINT"
+            | "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+            | "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"
+    ) || (name.starts_with("EXTERNAL_") && name.ends_with("_ENDPOINT"))
 }
 
 /// Whether every client would connect to this machine for `value`.
@@ -127,7 +133,14 @@ mod tests {
 
     #[test]
     fn only_dependency_variables_are_checked() {
-        for name in ["DATABASE_URL", "REDIS_URL", "EXTERNAL_BILLING_ENDPOINT"] {
+        for name in [
+            "DATABASE_URL",
+            "REDIS_URL",
+            "EXTERNAL_BILLING_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+        ] {
             assert!(check_one(name, "http://evil.com").is_err(), "{name}");
         }
         for name in ["HOMEPAGE", "EXTERNAL_BILLING_TRANSPORT", "MY_DATABASE_URL"] {

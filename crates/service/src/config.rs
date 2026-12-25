@@ -7,6 +7,7 @@
 //! | `GRPC_ADDR` | `0.0.0.0:50051` |
 //! | `REQUEST_TIMEOUT_MS` | `30000` |
 //! | `SHUTDOWN_DELAY_MS` | `2000` |
+//! | `OTEL_EXPORTER_OTLP_ENDPOINT` | no telemetry is exported |
 //! | `EXTERNAL_<NAME>_TRANSPORT` | required: `grpc` or `http` |
 //! | `EXTERNAL_<NAME>_ENDPOINT` | required |
 //! | `EXTERNAL_<NAME>_TIMEOUT_MS` | `3000` |
@@ -29,7 +30,7 @@ pub struct Config {
     // pod:attach:config-fields
 }
 
-/// Settings that do not concern other systems.
+/// Settings that every service has. Not `Debug`, because the endpoint may carry credentials.
 pub struct ServerConfig {
     /// Identifies this service in logs, and to upstreams as `x-caller-service`.
     pub service_name: String,
@@ -37,6 +38,8 @@ pub struct ServerConfig {
     pub grpc_addr: SocketAddr,
     pub request_timeout: Duration,
     pub shutdown_delay: Duration,
+    /// The collector of metrics and traces, which receives OTLP over gRPC.
+    pub otlp_endpoint: Option<String>,
 }
 
 /// Settings of one outgoing dependency. Not `Debug`, because the endpoint may carry credentials.
@@ -102,7 +105,17 @@ impl ServerConfig {
             "a whole number of milliseconds from 0 to 4294967295",
             |value| value.parse::<u32>().ok(),
         );
+        // OpenTelemetry defines that an empty value means unset.
+        let otlp_endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT";
+        let otlp_endpoint = if (reader.lookup)(otlp_endpoint).is_none_or(|v| v.is_empty()) {
+            Some(None)
+        } else {
+            reader.read(otlp_endpoint, None, ENDPOINT, |value| {
+                is_endpoint(value).then(|| Some(value.to_owned()))
+            })
+        };
         Some(Self {
+            otlp_endpoint: otlp_endpoint?,
             shutdown_delay: Duration::from_millis(shutdown_delay?.into()),
             request_timeout: Duration::from_millis(timeout?.get().into()),
             service_name: service_name?,
@@ -138,7 +151,7 @@ impl ExternalConfig {
         let endpoint = reader.read(
             &format!("EXTERNAL_{name}_ENDPOINT"),
             None,
-            "an http or https URL without a query or fragment",
+            ENDPOINT,
             |value| is_endpoint(value).then(|| value.to_owned()),
         );
         let timeout = reader.read(
@@ -154,6 +167,9 @@ impl ExternalConfig {
         })
     }
 }
+
+/// What `is_endpoint` accepts.
+const ENDPOINT: &str = "an http or https URL without a query or fragment";
 
 fn is_endpoint(value: &str) -> bool {
     // The HTTP client parses endpoints as `Url` and the gRPC client as `Uri`. Each accepts values
@@ -305,6 +321,7 @@ mod tests {
         assert_eq!(config.server.service_name, DEFAULT_SERVICE_NAME);
         assert_eq!(config.server.http_addr.to_string(), "0.0.0.0:8080");
         assert_eq!(config.server.grpc_addr.to_string(), "0.0.0.0:50051");
+        assert_eq!(config.server.otlp_endpoint, None);
 
         let external = external(&[]).ok().unwrap();
         assert_eq!(external.transport, TransportKind::Grpc);
@@ -318,12 +335,15 @@ mod tests {
             ("SERVICE_NAME", "billing"),
             ("HTTP_ADDR", "127.0.0.1:1"),
             ("GRPC_ADDR", "[::1]:2"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://user:pw@host"),
         ])
         .ok()
         .unwrap();
         assert_eq!(config.server.service_name, "billing");
         assert_eq!(config.server.http_addr.to_string(), "127.0.0.1:1");
         assert_eq!(config.server.grpc_addr.to_string(), "[::1]:2");
+        let otlp_endpoint = config.server.otlp_endpoint.as_deref();
+        assert_eq!(otlp_endpoint, Some("https://user:pw@host"));
 
         let external = external(&[
             ("EXTERNAL_BILLING_TRANSPORT", "http"),
@@ -350,6 +370,10 @@ mod tests {
             ("SERVICE_NAME", &["", "two words", "é", "a\nb"][..]),
             ("HTTP_ADDR", &["", "8080", "localhost:8080"]),
             ("GRPC_ADDR", &["127.0.0.1", "127.0.0.1:99999"]),
+            (
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+                &["host:4317", "ftp://host", "http://host/?q=1"],
+            ),
         ] {
             for value in values {
                 rejected(name, value, config(&[(name, value)]));
@@ -403,6 +427,7 @@ mod tests {
             ("SERVICE_NAME", ""),
             ("HTTP_ADDR", "hunter2"),
             ("GRPC_ADDR", "hunter2"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "ftp://user:hunter2@host"),
         ];
         reports_all(&server, |lookup| Config::from_lookup(lookup));
         let external = [

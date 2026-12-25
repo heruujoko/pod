@@ -1,10 +1,15 @@
-use crate::{RequestMeta, TransportKind};
+use crate::{
+    telemetry::{self, Measurement},
+    RequestMeta, TransportKind,
+};
 use http::{Request, Response};
 use http_body::{Body, Frame, SizeHint};
 use pin_project_lite::pin_project;
 use std::{
+    collections::HashSet,
     future::Future,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
     time::Instant,
 };
@@ -21,13 +26,22 @@ pub fn record_http_operation(operation: &'static str) {
 pub struct RequestLayer {
     transport: TransportKind,
     service: String,
+    grpc_methods: Arc<HashSet<String>>,
 }
 impl RequestLayer {
     pub fn new(transport: TransportKind, service: impl Into<String>) -> Self {
         Self {
             transport,
             service: service.into(),
+            grpc_methods: Arc::default(),
         }
+    }
+
+    /// Set the gRPC methods, such as `package.Service/Method`, that telemetry may name. It reports
+    /// all others as `unmatched`, because callers can send any path.
+    pub fn with_grpc_methods(mut self, methods: HashSet<String>) -> Self {
+        self.grpc_methods = methods.into();
+        self
     }
 }
 impl<S> Layer<S> for RequestLayer {
@@ -59,7 +73,8 @@ where
         self.inner.poll_ready(cx)
     }
     fn call(&mut self, mut request: Request<B>) -> Self::Future {
-        let meta = RequestMeta::from_headers(request.headers(), self.layer.transport);
+        let mut meta = RequestMeta::from_headers(request.headers(), self.layer.transport);
+        let measurement = telemetry::incoming(&request, &self.layer.grpc_methods, &mut meta);
         let operation = if self.layer.transport == TransportKind::Grpc {
             request.uri().path().to_owned()
         } else {
@@ -79,6 +94,7 @@ where
             status: None,
             done: false,
             transport,
+            measurement,
         };
         Box::pin(async move {
             match future.instrument(span.clone()).await {
@@ -119,12 +135,19 @@ struct Completion {
     status: Option<String>,
     done: bool,
     transport: TransportKind,
+    measurement: Option<Measurement>,
 }
 impl Completion {
     fn complete(&mut self, status: Option<String>) {
         if !self.done {
             let _guard = self.span.enter();
-            tracing::info!(latency_ms = self.started.elapsed().as_millis() as u64, status = %status.or_else(|| self.status.clone()).unwrap_or_else(|| "unknown".into()), "request completed");
+            let status = status
+                .or_else(|| self.status.clone())
+                .unwrap_or_else(|| "unknown".into());
+            tracing::info!(latency_ms = self.started.elapsed().as_millis() as u64, status = %status, "request completed");
+            if let Some(measurement) = self.measurement.take() {
+                measurement.finish_request(self.transport, &status);
+            }
             self.done = true;
         }
     }

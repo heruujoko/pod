@@ -14,14 +14,16 @@ fail() {
 mkdir "$temp/bin"
 cat >"$temp/bin/docker" <<'STUB'
 #!/usr/bin/env bash
-echo called >>"$FAKE_CALLS"
+echo "telemetry=${DOCKER_CLI_OTEL_EXPORTER_OTLP_ENDPOINT-}${OTEL_EXPORTER_OTLP_ENDPOINT-}${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT-}${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT-}." >>"$FAKE_CALLS"
 case "$1 ${2:-}" in
   "context show") echo chosen ;;
   "context inspect")
     [[ "$*" == *" chosen" && "$FAKE_ENDPOINT" != unknown ]] || { echo "evil error" >&2; exit 1; }
     echo "$FAKE_ENDPOINT"
     ;;
-  *) echo "context=$DOCKER_CONTEXT builder=$BUILDX_BUILDER,${BUILDX_CONFIG##*/target/} $*" >>"$FAKE_LOG" ;;
+  *)
+    echo "context=$DOCKER_CONTEXT builder=$BUILDX_BUILDER,${BUILDX_CONFIG##*/target/} $*" >>"$FAKE_LOG"
+    ;;
 esac
 # pod:example:start
 [[ "$1" == context ]] ||
@@ -104,6 +106,13 @@ fi
 [[ ! -s "$FAKE_LOG" ]] || fail "invalid transport used Docker"
 # pod:example:end
 expect "$(compose_call "$root" BUILDX_BUILDER=remote BUILDX_CONFIG=/remote)" "* builder=chosen,buildx *"
+
+# Docker's own programs would use a collector configured in the shell, too.
+for name in {DOCKER_CLI_,}OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_{TRACES,METRICS}_ENDPOINT; do
+  compose_call "$root" "$name=http://evil" >/dev/null
+  # Every call counts, including those that look up the context.
+  expect "$(sort -u "$FAKE_CALLS")" "telemetry=."
+done
 
 # The project name belongs to the checkout, however its path is written.
 ln -s "$(cd "$root" && pwd)" "$temp/link"

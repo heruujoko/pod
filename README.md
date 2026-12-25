@@ -160,6 +160,23 @@ Before you deploy, read about [caller identity](AGENTS.md#caller-identity),
 [encrypted database connections](.agents/skills/proto-and-attach/SKILL.md#in-production), and
 [migrations](.agents/skills/proto-and-attach/SKILL.md#migrations).
 
+### Metrics and traces
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the URL of an OpenTelemetry collector that accepts OTLP over gRPC, such
+as `http://collector:4317`, to export:
+
+- the histograms `http.server.request.duration`, `rpc.server.call.duration`, and, for calls to upstreams
+  over either transport, `rpc.client.call.duration`. They have the route or method and the status, so they
+  also give the number of requests and errors. Like `latency_ms` in the log, the duration of an HTTP request
+  ends with the response headers, so a response that your handler streams is measured only until then.
+- a span for each request, except probes and reflection, and one for each call to an upstream. A trace
+  continues that of the caller, and is left out if the caller did not sample it.
+
+`service.name` is `SERVICE_NAME`. The exporter also reads the standard `OTEL_EXPORTER_OTLP_HEADERS`, for
+example for a token. Other endpoint variables have no effect. If the collector fails, the service only logs
+a warning. Without the setting, nothing is exported, but trace IDs are still logged and passed on.
+`run-local.sh` never exports anything.
+
 ## Layout
 
 | Path | Contents |

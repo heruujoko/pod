@@ -1,6 +1,6 @@
 //! Runtime used by the generated outgoing clients.
 
-use crate::{error::UpstreamStatus, AppError, ErrorKind, RequestMeta, Result};
+use crate::{error::UpstreamStatus, telemetry, AppError, ErrorKind, RequestMeta, Result};
 use http::{header::CONTENT_TYPE, HeaderMap};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use reqwest::{redirect::Policy, Url};
@@ -41,14 +41,7 @@ pub struct ClientConfig {
 impl ClientConfig {
     /// Create a channel that connects on first use. Must be called within a Tokio runtime.
     pub fn grpc_channel(&self) -> Result<Channel> {
-        let mut endpoint =
-            Endpoint::from_shared(self.endpoint.clone()).map_err(AppError::internal)?;
-        if endpoint.uri().scheme_str() == Some("https") {
-            endpoint = endpoint
-                .tls_config(ClientTlsConfig::new().with_enabled_roots())
-                .map_err(AppError::internal)?;
-        }
-        Ok(endpoint.connect_lazy())
+        Ok(grpc_endpoint(&self.endpoint)?.connect_lazy())
     }
 
     pub fn grpc_request<T>(&self, meta: &RequestMeta, message: T) -> tonic::Request<T> {
@@ -75,6 +68,38 @@ impl ClientConfig {
             Err(elapsed) => Err(AppError::new(ErrorKind::Timeout, "").with_source(elapsed)),
         }
     }
+}
+
+/// An endpoint that uses TLS if the scheme is `https`.
+pub(crate) fn grpc_endpoint(url: &str) -> Result<Endpoint> {
+    let endpoint = Endpoint::from_shared(url.to_owned()).map_err(AppError::internal)?;
+    if endpoint.uri().scheme_str() != Some("https") {
+        return Ok(endpoint);
+    }
+    endpoint
+        .tls_config(ClientTlsConfig::new().with_enabled_roots())
+        .map_err(AppError::internal)
+}
+
+/// Make one call to an upstream: measure it, and name `method` in its error. `call` must use the metadata
+/// that it is given, which has the trace context of this call.
+pub async fn call<T, F>(
+    meta: &RequestMeta,
+    method: &'static str,
+    call: impl FnOnce(RequestMeta) -> F,
+) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    let mut meta = meta.clone();
+    let measurement = telemetry::outgoing(method, &mut meta);
+    let result = call(meta)
+        .await
+        .map_err(|error| error.with_upstream(method));
+    if let Some(measurement) = measurement {
+        measurement.finish_call(result.as_ref().err());
+    }
+    result
 }
 
 #[derive(Clone)]
