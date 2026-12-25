@@ -119,8 +119,9 @@ removes the containers, so to look at a problem more closely, reproduce it with
   Find its `request error` line in this service's log and read `causes`. If the only cause is an
   upstream status, the upstream usually answered: search its log for the same request ID to find its
   reason. If there is a local cause, such as `Connection refused` or a timeout, it may never have
-  received the call. gRPC reports a status even then, such as `Unavailable`. Upstream errors, including
-  400, 404, 409, and 429, reach the caller with a generic message; their causes are only in the log.
+  received the call. Over gRPC, a status such as `Unavailable` can appear next to a local cause, and
+  then does not mean that the upstream answered. Upstream errors, including 400, 404, 409, and 429,
+  reach the caller with a generic message; their causes are only in the log.
 - **A container exits at once:** its last log line names each invalid or missing setting. With
   PostgreSQL attached, it can also be a failed connection or migration.
 - **`/readyz` returns 503:** the response names the failed check, and the log has the cause. See

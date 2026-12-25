@@ -337,6 +337,8 @@ async fn refused_connections_log_their_cause() {
 }
 
 const UPSTREAM_SECRET: &str = "SENTINEL-upstream-secret";
+// gRPC sends status details as base64 in grpc-status-details-bin.
+const UPSTREAM_SECRET_BASE64: &str = "U0VOVElORUwtdXBzdHJlYW0tc2VjcmV0";
 
 #[derive(Clone)]
 struct SecretUpstream(Arc<Mutex<Vec<String>>>);
@@ -462,9 +464,13 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
                         .unwrap();
                     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
                     assert_eq!(response.headers()["x-request-id"], id.as_str());
-                    assert!(!format!("{:?}", response.headers()).contains(UPSTREAM_SECRET));
+                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
+                        assert!(!format!("{:?}", response.headers()).contains(secret));
+                    }
                     let body = response.text().await.unwrap();
-                    assert!(!body.contains(UPSTREAM_SECRET));
+                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
+                        assert!(!body.contains(secret));
+                    }
                     assert_eq!(
                         serde_json::from_str::<serde_json::Value>(&body).unwrap(),
                         json!({"error": {
@@ -491,7 +497,9 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
                     assert_eq!(status.message(), "invalid argument");
                     assert!(status.details().is_empty());
                     assert_eq!(status.metadata().get("x-request-id").unwrap(), id.as_str());
-                    assert!(!format!("{status:?}").contains(UPSTREAM_SECRET));
+                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
+                        assert!(!format!("{status:?}").contains(secret));
+                    }
                 }
             }
             assert_eq!(received.lock().unwrap().pop().as_deref(), Some(id.as_str()));
@@ -506,7 +514,9 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
                 "upstream gRPC status InvalidArgument"
             };
             assert!(line.contains(expected), "{line}");
-            assert!(!logs.contains(UPSTREAM_SECRET));
+            for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
+                assert!(!logs.contains(secret), "secret found in logs: {secret}");
+            }
         }
         shutdown.cancel();
         task.await.unwrap().unwrap();
