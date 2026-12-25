@@ -157,11 +157,11 @@ ports+=(POSTGRES_PORT)
             "deps",
             r#"# pod:attached:postgres
 sqlx = { version = "0.8", default-features = false, features = [
-    "chrono",
     "macros",
     "migrate",
     "postgres",
     "runtime-tokio",
+    "time",
     "tls-rustls-ring-native-roots",
     "uuid",
 ] }
