@@ -305,31 +305,222 @@ async fn failed_readiness_checks_log_their_name_and_cause() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_refused_grpc_connection_logs_its_cause() {
-    // Nothing listens on a port that was just released.
-    let address = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    let config = ExternalConfig {
-        transport: TransportKind::Grpc,
-        endpoint: format!("http://{address}"),
-        timeout: Duration::from_secs(5),
+async fn refused_connections_log_their_cause() {
+    for transport in [TransportKind::Http, TransportKind::Grpc] {
+        let address = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let config = ExternalConfig {
+            transport,
+            endpoint: format!("http://{address}"),
+            timeout: Duration::from_secs(5),
+        };
+        let upstream = UpstreamAdapter::new("echo", &config).unwrap();
+        let meta = RequestMeta::from_headers(&Default::default(), TransportKind::Http);
+        let error = upstream.inspect(&meta).await.unwrap_err();
+        assert_eq!(error.to_string(), "upstream unavailable");
+        let capture = Capture::default();
+        let writer = capture.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || log_error(&error));
+        let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        assert!(logs.contains("Connection refused"), "{logs}");
+        assert!(!logs.contains("http://"), "{logs}");
+        if transport == TransportKind::Grpc {
+            assert!(logs.contains("upstream gRPC status Unavailable"), "{logs}");
+        }
+    }
+}
+
+const UPSTREAM_SECRET: &str = "SENTINEL-upstream-secret";
+// gRPC sends status details as base64 in grpc-status-details-bin.
+const UPSTREAM_SECRET_BASE64: &str = "U0VOVElORUwtdXBzdHJlYW0tc2VjcmV0";
+
+#[derive(Clone)]
+struct SecretUpstream(Arc<Mutex<Vec<String>>>);
+
+#[tonic::async_trait]
+impl service::generated::external::upstream::upstream_service_server::UpstreamService
+    for SecretUpstream
+{
+    async fn inspect(
+        &self,
+        request: tonic::Request<service::generated::external::upstream::InspectRequest>,
+    ) -> std::result::Result<
+        tonic::Response<service::generated::external::upstream::InspectResponse>,
+        tonic::Status,
+    > {
+        self.0.lock().unwrap().push(
+            request
+                .metadata()
+                .get("x-request-id")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned(),
+        );
+        let mut metadata = tonic::metadata::MetadataMap::new();
+        metadata.insert("x-upstream-secret", UPSTREAM_SECRET.parse().unwrap());
+        Err(tonic::Status::with_details_and_metadata(
+            tonic::Code::InvalidArgument,
+            UPSTREAM_SECRET,
+            UPSTREAM_SECRET.as_bytes().to_vec().into(),
+            metadata,
+        ))
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
+    use axum::{extract::State, http::StatusCode, routing::post, Json, Router};
+    use serde_json::json;
+    use service::{
+        generated::external::upstream::upstream_service_server::UpstreamServiceServer,
+        transport::{App, Listeners},
     };
-    let upstream = UpstreamAdapter::new("echo", &config).unwrap();
-    let meta = RequestMeta::from_headers(&Default::default(), TransportKind::Http);
-    let error = upstream.inspect(&meta).await.unwrap_err();
-    assert_eq!(error.to_string(), "upstream unavailable");
 
     let capture = Capture::default();
     let writer = capture.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .json()
-        .with_writer(move || writer.clone())
-        .finish();
-    tracing::subscriber::with_default(subscriber, || log_error(&error));
-    let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
-    for expected in ["upstream gRPC status Unavailable", "Connection refused"] {
-        assert!(logs.contains(expected), "missing `{expected}` in: {logs}");
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let received = Arc::new(Mutex::new(Vec::<String>::new()));
+    let http_handler = |State(received): State<Arc<Mutex<Vec<String>>>>,
+                        headers: axum::http::HeaderMap| async move {
+        received
+            .lock()
+            .unwrap()
+            .push(headers["x-request-id"].to_str().unwrap().to_owned());
+        (
+            StatusCode::BAD_REQUEST,
+            [("x-upstream-secret", UPSTREAM_SECRET)],
+            Json(json!({"error": {
+                "code": UPSTREAM_SECRET, "message": UPSTREAM_SECRET, "request_id": UPSTREAM_SECRET,
+                "details": [{"field": UPSTREAM_SECRET, "message": UPSTREAM_SECRET}]
+            }})),
+        )
+    };
+    let upstream = App::builder("fake-upstream")
+        .http(
+            Router::new()
+                .route("/v1/upstream/inspect", post(http_handler))
+                .with_state(received.clone()),
+        )
+        .grpc(UpstreamServiceServer::new(SecretUpstream(received.clone())))
+        .build();
+    let listeners = Listeners::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        "127.0.0.1:0".parse().unwrap(),
+    )
+    .await
+    .unwrap();
+    let http_upstream = format!("http://{}", listeners.http_addr().unwrap());
+    let grpc_upstream = format!("http://{}", listeners.grpc_addr().unwrap());
+    let upstream_shutdown = upstream.shutdown.clone();
+    let upstream_task = tokio::spawn(upstream.serve(listeners, Duration::from_secs(1)));
+
+    for egress in [TransportKind::Http, TransportKind::Grpc] {
+        let config = ExternalConfig {
+            transport: egress,
+            endpoint: if egress == TransportKind::Http {
+                http_upstream.clone()
+            } else {
+                grpc_upstream.clone()
+            },
+            timeout: Duration::from_secs(5),
+        };
+        let app = service::app_with(
+            "echo",
+            Arc::new(UpstreamAdapter::new("echo", &config).unwrap()),
+            vec![],
+        );
+        let listeners = Listeners::bind(
+            "127.0.0.1:0".parse().unwrap(),
+            "127.0.0.1:0".parse().unwrap(),
+        )
+        .await
+        .unwrap();
+        let http = format!("http://{}", listeners.http_addr().unwrap());
+        let grpc = format!("http://{}", listeners.grpc_addr().unwrap());
+        let shutdown = app.shutdown.clone();
+        let task = tokio::spawn(app.serve(listeners, Duration::from_secs(1)));
+        for ingress in [TransportKind::Http, TransportKind::Grpc] {
+            let id = format!("error-{ingress:?}-{egress:?}");
+            match ingress {
+                TransportKind::Http => {
+                    let response = reqwest::Client::new()
+                        .post(format!("{http}/v1/echo"))
+                        .header("x-request-id", &id)
+                        .json(&json!({"message": "hi", "forwardUpstream": true}))
+                        .send()
+                        .await
+                        .unwrap();
+                    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+                    assert_eq!(response.headers()["x-request-id"], id.as_str());
+                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
+                        assert!(!format!("{:?}", response.headers()).contains(secret));
+                    }
+                    let body = response.text().await.unwrap();
+                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
+                        assert!(!body.contains(secret));
+                    }
+                    assert_eq!(
+                        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+                        json!({"error": {
+                            "code": "INVALID_ARGUMENT", "message": "invalid argument", "request_id": id, "details": []
+                        }})
+                    );
+                }
+                TransportKind::Grpc => {
+                    let channel = tonic::transport::Channel::from_shared(grpc.clone())
+                        .unwrap()
+                        .connect_lazy();
+                    let mut request = tonic::Request::new(EchoRequest {
+                        message: "hi".into(),
+                        forward_upstream: true,
+                    });
+                    request
+                        .metadata_mut()
+                        .insert("x-request-id", id.parse().unwrap());
+                    let status = echo_service_client::EchoServiceClient::new(channel)
+                        .echo(request)
+                        .await
+                        .unwrap_err();
+                    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+                    assert_eq!(status.message(), "invalid argument");
+                    assert!(status.details().is_empty());
+                    assert_eq!(status.metadata().get("x-request-id").unwrap(), id.as_str());
+                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
+                        assert!(!format!("{status:?}").contains(secret));
+                    }
+                }
+            }
+            assert_eq!(received.lock().unwrap().pop().as_deref(), Some(id.as_str()));
+            let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+            let line = logs
+                .lines()
+                .find(|line| line.contains(&id) && line.contains("request error"))
+                .unwrap_or_else(|| panic!("missing request error for {id}: {logs}"));
+            let expected = if egress == TransportKind::Http {
+                "upstream HTTP status 400"
+            } else {
+                "upstream gRPC status InvalidArgument"
+            };
+            assert!(line.contains(expected), "{line}");
+            for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
+                assert!(!logs.contains(secret), "secret found in logs: {secret}");
+            }
+        }
+        shutdown.cancel();
+        task.await.unwrap().unwrap();
     }
+    upstream_shutdown.cancel();
+    upstream_task.await.unwrap().unwrap();
 }

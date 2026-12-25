@@ -96,3 +96,10 @@ identity, authenticate in middleware that runs inside `RequestLayer` and set the
 `RequestMeta` in the request extensions. Generated clients then forward it to upstreams as those
 headers; other services made from this template ignore them too. `x-caller-service` is not proof
 of identity.
+
+## Upstream errors
+
+For a failed upstream call, the `request error` log line has the request ID, the upstream status if
+there is one, and any local causes, such as a refused connection. The caller gets a generic message.
+Upstream messages, bodies, details, and metadata may contain secrets: never add that text to errors or
+logs. To find the upstream's reason, search its own logs for the request ID.
