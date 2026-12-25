@@ -19,11 +19,12 @@ hash=$(printf '%s' "$checkout" | cksum | cut -d ' ' -f 1)
 project="pod-service-local-$hash"
 
 # The port of the mock upstream inside the network of the stack.
-if [[ "${UPSTREAM_TRANSPORT:-grpc}" == http ]]; then
-  export UPSTREAM_CONTAINER_PORT=8080
-else
-  export UPSTREAM_CONTAINER_PORT=50051
-fi
+export UPSTREAM_TRANSPORT="${UPSTREAM_TRANSPORT:-grpc}"
+case "$UPSTREAM_TRANSPORT" in
+  http) export UPSTREAM_CONTAINER_PORT=8080 ;;
+  grpc) export UPSTREAM_CONTAINER_PORT=50051 ;;
+  *) echo "UPSTREAM_TRANSPORT must be grpc or http" >&2; exit 1 ;;
+esac
 
 use_local_docker
 exec docker compose --project-name "$project" --file .agi/verification/docker-compose.yml "$@"

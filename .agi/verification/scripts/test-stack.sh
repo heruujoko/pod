@@ -21,7 +21,7 @@ case "$1 ${2:-}" in
     [[ "$*" == *" chosen" && "$FAKE_ENDPOINT" != unknown ]] || { echo "evil error" >&2; exit 1; }
     echo "$FAKE_ENDPOINT"
     ;;
-  *) echo "context=$DOCKER_CONTEXT builder=$BUILDX_BUILDER,${BUILDX_CONFIG##*/target/} port=${UPSTREAM_CONTAINER_PORT:-} $*" >>"$FAKE_LOG" ;;
+  *) echo "context=$DOCKER_CONTEXT builder=$BUILDX_BUILDER,${BUILDX_CONFIG##*/target/} transport=${UPSTREAM_TRANSPORT:-} port=${UPSTREAM_CONTAINER_PORT:-} $*" >>"$FAKE_LOG" ;;
 esac
 STUB
 chmod +x "$temp/bin/docker"
@@ -66,9 +66,14 @@ in: $1"
 
 root="$scripts/../../.."
 grpc=$(compose_call "$root")
-expect "$grpc" "context=chosen builder=chosen,buildx port=50051 compose --project-name *-local-[0-9]* --file .agi/verification/docker-compose.yml down -v"
-expect "$(compose_call "$root" UPSTREAM_TRANSPORT=http UPSTREAM_CONTAINER_PORT=1)" "* port=8080 *"
-expect "$(compose_call "$root" UPSTREAM_TRANSPORT=grpc UPSTREAM_CONTAINER_PORT=1)" "* port=50051 *"
+expect "$grpc" "context=chosen builder=chosen,buildx transport=grpc port=50051 compose --project-name *-local-[0-9]* --file .agi/verification/docker-compose.yml down -v"
+expect "$(compose_call "$root" UPSTREAM_TRANSPORT=http UPSTREAM_CONTAINER_PORT=1)" "* transport=http port=8080 *"
+expect "$(compose_call "$root" UPSTREAM_TRANSPORT=grpc UPSTREAM_CONTAINER_PORT=1)" "* transport=grpc port=50051 *"
+if output=$(with_docker unix:///run/docker.sock UPSTREAM_TRANSPORT=invalid "$root/.agi/verification/scripts/stack.sh" up); then
+  fail "invalid transport accepted"
+fi
+[[ "$output" == *"UPSTREAM_TRANSPORT"* ]] || fail "missing invalid transport error"
+[[ ! -s "$FAKE_LOG" ]] || fail "invalid transport used Docker"
 expect "$(compose_call "$root" BUILDX_BUILDER=remote BUILDX_CONFIG=/remote)" "* builder=chosen,buildx *"
 
 # The project name belongs to the checkout, however its path is written.
