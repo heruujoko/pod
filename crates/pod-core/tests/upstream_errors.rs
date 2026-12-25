@@ -100,6 +100,58 @@ fn http_errors_are_generic() {
     }
 }
 
+/// The field `upstream` of the line that is logged for an error.
+fn logged_upstream(error: &AppError) -> Option<String> {
+    let line: serde_json::Value = serde_json::from_str(&logs_of(|| log_error(error))).unwrap();
+    line["fields"].get("upstream").map(|name| {
+        let name = name.as_str().unwrap();
+        name.to_owned()
+    })
+}
+
+#[test]
+fn the_upstream_is_logged_but_hidden_from_callers() {
+    let error = AppError::from(status(Code::NotFound)).with_upstream("a.B/C");
+    assert_eq!(error.upstream(), Some("a.B/C"));
+    assert_eq!(logged_upstream(&error).as_deref(), Some("a.B/C"));
+    assert_eq!(error.to_string(), "not found");
+    let envelope = serde_json::to_string(&error.envelope("r-1")).unwrap();
+    let response = format!(
+        "{:?}",
+        AppError::invalid_argument("x")
+            .with_upstream("a.B/C")
+            .into_http_response("r-1")
+    );
+    let status = format!("{:?}", Status::from(error));
+    for reply in [envelope, response, status] {
+        assert!(!reply.contains("a.B/C"), "{reply}");
+    }
+}
+
+#[test]
+fn the_first_upstream_is_kept() {
+    let error = AppError::new(ErrorKind::Timeout, "")
+        .with_upstream("a.B/Inner")
+        .with_upstream("a.B/Outer");
+    assert_eq!(error.upstream(), Some("a.B/Inner"));
+    let error = AppError::internal(error).with_upstream("a.B/Outer");
+    assert_eq!(error.upstream(), Some("a.B/Inner"));
+}
+
+#[test]
+fn the_upstream_of_a_replaced_error_is_logged() {
+    let original = AppError::from(status(Code::NotFound)).with_upstream("a.B/C");
+    let error = AppError::internal(AppError::invalid_argument("rule").with_source(original));
+    assert_eq!(logged_upstream(&error).as_deref(), Some("a.B/C"));
+}
+
+#[test]
+fn a_local_error_has_no_upstream() {
+    let error = AppError::internal(io::Error::other("root cause"));
+    assert_eq!(error.upstream(), None);
+    assert_eq!(logged_upstream(&error), None);
+}
+
 fn status(code: Code) -> Status {
     let mut metadata = MetadataMap::new();
     metadata.insert("x-secret", SECRET.parse().unwrap());

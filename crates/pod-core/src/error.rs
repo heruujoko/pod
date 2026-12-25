@@ -22,6 +22,7 @@ pub struct AppError {
     message: String,
     details: Vec<FieldDetail>,
     source: Option<Box<dyn Error + Send + Sync>>,
+    upstream: Option<&'static str>,
 }
 
 impl fmt::Debug for AppError {
@@ -31,6 +32,7 @@ impl fmt::Debug for AppError {
             .field("message", &self.message)
             .field("details", &"[redacted]")
             .field("source", &self.source)
+            .field("upstream", &self.upstream)
             .finish()
     }
 }
@@ -59,6 +61,7 @@ impl AppError {
             message: message.into(),
             details: vec![],
             source: None,
+            upstream: None,
         }
     }
     pub fn invalid_argument(message: impl Into<String>) -> Self {
@@ -73,6 +76,22 @@ impl AppError {
     pub fn with_source(mut self, source: impl Error + Send + Sync + 'static) -> Self {
         self.source = Some(Box::new(source));
         self
+    }
+    /// Name the upstream method whose call failed, unless the error already names one. Only for the
+    /// log: callers never see it.
+    pub fn with_upstream(mut self, method: &'static str) -> Self {
+        self.upstream = self.upstream().or(Some(method));
+        self
+    }
+    /// The upstream method whose call failed, taken from the sources if this error names none.
+    pub fn upstream(&self) -> Option<&'static str> {
+        let mut upstream = self.upstream;
+        let mut cause = self.source();
+        while let (None, Some(error)) = (upstream, cause) {
+            upstream = error.downcast_ref::<Self>().and_then(|e| e.upstream);
+            cause = error.source();
+        }
+        upstream
     }
     pub fn with_detail(mut self, field: impl Into<String>, message: impl Into<String>) -> Self {
         if self.kind == ErrorKind::InvalidArgument {
@@ -161,12 +180,12 @@ impl AppError {
             StatusCode::GATEWAY_TIMEOUT => ErrorKind::Timeout,
             _ => ErrorKind::UpstreamUnavailable,
         };
-        Self::upstream(kind).with_source(std::io::Error::other(format!(
+        Self::from_upstream(kind).with_source(std::io::Error::other(format!(
             "upstream HTTP status {status}"
         )))
     }
     /// An error reported by an upstream, whose own words must not reach our callers.
-    fn upstream(kind: ErrorKind) -> Self {
+    fn from_upstream(kind: ErrorKind) -> Self {
         let message = match kind {
             ErrorKind::InvalidArgument => "invalid argument",
             ErrorKind::NotFound => "not found",
@@ -210,7 +229,7 @@ impl From<tonic::Status> for AppError {
             Code::DeadlineExceeded => ErrorKind::Timeout,
             _ => ErrorKind::UpstreamUnavailable,
         };
-        Self::upstream(kind).with_source(UpstreamStatus(status))
+        Self::from_upstream(kind).with_source(UpstreamStatus(status))
     }
 }
 

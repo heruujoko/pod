@@ -224,6 +224,8 @@ async fn handlers_log_route_template_and_causes() {
         .header("x-request-id", "http-1")
         .header("authorization", "Bearer private-value")
         .header("x-actor-id", "forged-actor-value")
+        .header("x-actor-roles", "forged-roles-value")
+        .header("x-tenant-id", "forged-tenant-value")
         .json(&serde_json::json!({"message":"private-value"}))
         .send()
         .await
@@ -232,7 +234,12 @@ async fn handlers_log_route_template_and_causes() {
         .client()
         .call(support::request(
             "private-value",
-            &[("x-request-id", "grpc-1")],
+            &[
+                ("x-request-id", "grpc-1"),
+                ("x-actor-id", "forged-actor-value"),
+                ("x-actor-roles", "forged-roles-value"),
+                ("x-tenant-id", "forged-tenant-value"),
+            ],
         ))
         .await
         .unwrap_err();
@@ -245,7 +252,7 @@ async fn handlers_log_route_template_and_causes() {
         assert!(line.contains(operation), "{line}");
     }
     assert!(!logs.contains("private-value"), "{logs}");
-    assert!(!logs.contains("forged-actor-value"), "{logs}");
+    assert!(!logs.contains("forged-"), "{logs}");
     assert!(!logs.contains("actor_id"), "{logs}");
     server.shutdown.cancel();
     server.finished.await.unwrap().unwrap();
