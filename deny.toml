@@ -1,0 +1,26 @@
+# What `cargo deny check` accepts. AGENTS.md says how to run it and how to handle a finding.
+
+[advisories]
+ignore = []
+
+[licenses]
+private = { ignore = true } # The crates of this workspace.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "BSL-1.0", # The Boost licence. Only Redis needs it.
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+unused-allowed-license = "allow" # Redis may not be attached.
+
+[bans]
+wildcards = "deny"
+allow-wildcard-paths = true # The crates of this workspace.
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny" # Any but crates.io.
+unknown-git = "deny"

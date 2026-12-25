@@ -120,11 +120,13 @@ Next, [add your own RPC](.agents/skills/repo-architecture/SKILL.md#recipe-add-an
 
 ## Commands
 
-GitHub Actions runs two workflows on pull requests and pushes to `master`. Test runs the local checks,
+GitHub Actions runs three workflows on pull requests and pushes to `master`. Test runs the local checks,
 the ignored compile tests of `pod-cli`, the tests against attached databases, and the container
 end-to-end check in parallel.
 In the template repository, it also runs the end-to-end check without the example. <!-- pod:example:line -->
 Build compiles the workspace in release mode and builds the container image, without publishing it.
+Dependencies checks the crates for known vulnerabilities and unwanted licences, also once a week, and
+Dependabot proposes updates; see [AGENTS.md](AGENTS.md#dependencies).
 Release runs on version tags; see [Release](#release).
 
 | Command | Purpose |
