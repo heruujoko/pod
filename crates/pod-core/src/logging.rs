@@ -62,7 +62,8 @@ pub fn log_error(error: &crate::AppError) {
         chain.push(e.to_string());
         cause = e.source();
     }
-    tracing::error!(error = %error, causes = ?chain, "request error");
+    // An unset upstream leaves out the field.
+    tracing::error!(error = %error, upstream = error.upstream(), causes = ?chain, "request error");
 }
 
 /// Parse a comma-separated list of levels and `<module>=<level>` directives.

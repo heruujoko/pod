@@ -102,7 +102,8 @@ of identity.
 
 ## Upstream errors
 
-For a failed upstream call, the `request error` log line has the request ID, the upstream status if
-there is one, and any local causes, such as a refused connection. The caller gets a generic message.
+For a failed upstream call, the `request error` log line has the request ID, the called method in the
+field `upstream`, the upstream status if there is one, and any local causes, such as a refused
+connection. The caller gets a generic message.
 Upstream messages, bodies, details, and metadata may contain secrets: never add that text to errors or
 logs. To find the upstream's reason, search its own logs for the request ID.

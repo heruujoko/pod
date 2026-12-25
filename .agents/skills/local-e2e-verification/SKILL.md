@@ -134,7 +134,8 @@ removes the containers, so to look at a problem more closely, reproduce it with
 - **There is no shell in the image**, so `docker exec` with `sh` fails. Use the logs, the HTTP and gRPC
   ports, and `docker inspect`.
 - **Follow one request:** take `request_id` from the error response or the `x-request-id` header.
-  Find its `request error` line in this service's log and read `causes`. If the only cause is an
+  Find its `request error` line in this service's log and read `causes`. If a call to an upstream
+  failed, `upstream` names the method. If the only cause is an
   upstream status, the upstream usually answered: search its log for the same request ID to find its
   reason. If there is a local cause, such as `Connection refused` or a timeout, it may never have
   received the call. Over gRPC, a status such as `Unavailable` can appear next to a local cause, and

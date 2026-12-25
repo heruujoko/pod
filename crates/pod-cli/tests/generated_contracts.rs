@@ -163,10 +163,43 @@ async fn http_client_rejects_path_values_that_would_change_the_route() {
         };
         let error = client.delete_item(&meta, request).await.unwrap_err();
         assert_eq!(error.http_status(), StatusCode::BAD_REQUEST, "{value}");
+        assert_eq!(
+            error.upstream(),
+            Some("fixture.inventory.v1.InventoryService/DeleteItem")
+        );
     }
     let unset = UpdateItemRequest::default();
     let error = client.update_item(&meta, unset).await.unwrap_err();
     assert_eq!(error.http_status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn client_errors_name_the_method() {
+    for transport in [TransportKind::Http, TransportKind::Grpc] {
+        let client = InventoryServiceTransportClient::new(
+            transport,
+            ClientConfig {
+                // Nothing can listen on port 0.
+                endpoint: "http://127.0.0.1:0".into(),
+                timeout: Duration::from_secs(5),
+                service_name: "test".into(),
+            },
+        )
+        .unwrap();
+        let meta = RequestMeta::from_headers(&Default::default(), transport);
+        let replace = client.replace_item(&meta, item("1")).await.unwrap_err();
+        let keywords = Keywords {
+            r#type: "t".into(),
+            ..Default::default()
+        };
+        let r#type = client.r#type(&meta, keywords).await.unwrap_err();
+        let ping = client.ping(&meta, Nothing {}).await.unwrap_err();
+        for (error, method) in [(replace, "ReplaceItem"), (r#type, "Type"), (ping, "Ping")] {
+            assert_eq!(error.http_status(), StatusCode::BAD_GATEWAY);
+            let expected = format!("fixture.inventory.v1.InventoryService/{method}");
+            assert_eq!(error.upstream(), Some(expected.as_str()), "{transport:?}");
+        }
+    }
 }
 
 async fn call(method: &str, path: &str, body: Option<Value>) -> (StatusCode, Value) {

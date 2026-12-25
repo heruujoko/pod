@@ -56,7 +56,15 @@ pub mod upstream_service {
         ) -> Result<super::InspectResponse> {
             let mut client = self.client.clone();
             let request = self.config.grpc_request(meta, req);
-            self.config.grpc_call(client.inspect(request)).await
+            self.config
+                .grpc_call(client.inspect(request))
+                .await
+                .map_err(|error| {
+                    error
+                        .with_upstream(
+                            "pod.external.upstream.v1.UpstreamService/Inspect",
+                        )
+                })
         }
     }
     #[derive(Clone)]
@@ -78,11 +86,21 @@ pub mod upstream_service {
             meta: &RequestMeta,
             req: super::InspectRequest,
         ) -> Result<super::InspectResponse> {
-            self.client
-                .request(meta, Method::POST, "/v1/upstream/inspect")
-                .json(&req)?
-                .send()
-                .await
+            let result: Result<_> = async {
+                self.client
+                    .request(meta, Method::POST, "/v1/upstream/inspect")
+                    .json(&req)?
+                    .send()
+                    .await
+            }
+                .await;
+            result
+                .map_err(|error| {
+                    error
+                        .with_upstream(
+                            "pod.external.upstream.v1.UpstreamService/Inspect",
+                        )
+                })
         }
     }
     /// Uses the transport selected by configuration.

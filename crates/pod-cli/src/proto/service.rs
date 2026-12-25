@@ -36,6 +36,7 @@ impl prost_build::ServiceGenerator for ServiceGenerator {
             .iter()
             .map(|method| {
                 Rpc::new(
+                    &full_name,
                     method,
                     &spec.bindings[&format!("{full_name}.{}", method.proto_name)],
                 )
@@ -63,19 +64,22 @@ impl prost_build::ServiceGenerator for ServiceGenerator {
 
 struct Rpc<'a> {
     name: Ident,
+    /// As in a gRPC path, but without the leading slash.
+    full_name: String,
     input: syn::Path,
     output: syn::Path,
     bindings: &'a [Binding],
 }
 
 impl<'a> Rpc<'a> {
-    fn new(method: &Method, bindings: &'a [Binding]) -> Self {
+    fn new(service: &str, method: &Method, bindings: &'a [Binding]) -> Self {
         // Prost resolves types relative to the package module, which is the parent of ours.
         let path = |name: &str| {
             syn::parse_str(&format!("super::{name}")).expect("Prost produces valid type paths")
         };
         Self {
             name: format_ident!("{}", method.name),
+            full_name: format!("{service}/{}", method.proto_name),
             input: path(&method.input_type),
             output: path(&method.output_type),
             bindings,
@@ -256,6 +260,7 @@ fn outgoing(service: &str, methods: &[Rpc]) -> TokenStream {
     let grpc_methods = methods.iter().map(
         |Rpc {
              name,
+             full_name,
              input,
              output,
              ..
@@ -264,7 +269,10 @@ fn outgoing(service: &str, methods: &[Rpc]) -> TokenStream {
                 async fn #name(&self, meta: &RequestMeta, req: #input) -> Result<#output> {
                     let mut client = self.client.clone();
                     let request = self.config.grpc_request(meta, req);
-                    self.config.grpc_call(client.#name(request)).await
+                    self.config
+                        .grpc_call(client.#name(request))
+                        .await
+                        .map_err(|error| error.with_upstream(#full_name))
                 }
             }
         },
@@ -371,6 +379,7 @@ fn outgoing(service: &str, methods: &[Rpc]) -> TokenStream {
 fn http_call(method: &Rpc, binding: &Binding) -> TokenStream {
     let Rpc {
         name,
+        full_name,
         input,
         output,
         ..
@@ -413,13 +422,17 @@ fn http_call(method: &Rpc, binding: &Binding) -> TokenStream {
     quote! {
         #[doc = #doc]
         async fn #name(&self, meta: &RequestMeta, #req: #input) -> Result<#output> {
-            #path_values
-            self.client
-                .request(meta, Method::#verb, #path)
-                #(#query)*
-                #body
-                .send()
-                .await
+            let result: Result<_> = async {
+                #path_values
+                self.client
+                    .request(meta, Method::#verb, #path)
+                    #(#query)*
+                    #body
+                    .send()
+                    .await
+            }
+            .await;
+            result.map_err(|error| error.with_upstream(#full_name))
         }
     }
 }

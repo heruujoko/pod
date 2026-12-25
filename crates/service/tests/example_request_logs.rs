@@ -92,6 +92,8 @@ async fn handlers_log_route_template_and_causes() {
         .header("x-request-id", "http-1")
         .header("authorization", "Bearer private-value")
         .header("x-actor-id", "forged-actor-value")
+        .header("x-actor-roles", "forged-roles-value")
+        .header("x-tenant-id", "forged-tenant-value")
         .send()
         .await
         .unwrap();
@@ -108,9 +110,14 @@ async fn handlers_log_route_template_and_causes() {
         .unwrap()
         .connect_lazy();
     let mut request = tonic::Request::new(EchoRequest::default());
-    request
-        .metadata_mut()
-        .insert("x-request-id", "grpc-1".parse().unwrap());
+    for (name, value) in [
+        ("x-request-id", "grpc-1"),
+        ("x-actor-id", "forged-actor-value"),
+        ("x-actor-roles", "forged-roles-value"),
+        ("x-tenant-id", "forged-tenant-value"),
+    ] {
+        request.metadata_mut().insert(name, value.parse().unwrap());
+    }
     echo_service_client::EchoServiceClient::new(channel)
         .echo(request)
         .await
@@ -128,17 +135,17 @@ async fn handlers_log_route_template_and_causes() {
         assert!(line.contains(operation), "{line}");
     }
     assert!(!logs.contains("private-value"), "{logs}");
-    assert!(!logs.contains("forged-actor-value"), "{logs}");
+    assert!(!logs.contains("forged-"), "{logs}");
     assert!(!logs.contains("actor_id"), "{logs}");
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn refused_connections_log_their_cause() {
+    // Nothing listens on the client's port of an open connection, and no other program is given it.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let connection = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let address = connection.local_addr().unwrap();
     for transport in [TransportKind::Http, TransportKind::Grpc] {
-        let address = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
         let config = ExternalConfig {
             transport,
             endpoint: format!("http://{address}"),
@@ -158,6 +165,7 @@ async fn refused_connections_log_their_cause() {
         let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
         assert!(logs.contains("Connection refused"), "{logs}");
         assert!(!logs.contains("http://"), "{logs}");
+        assert_eq!(logged_upstream(&logs), UPSTREAM_METHOD);
         if transport == TransportKind::Grpc {
             assert!(logs.contains("upstream gRPC status Unavailable"), "{logs}");
         }
@@ -167,6 +175,15 @@ async fn refused_connections_log_their_cause() {
 const UPSTREAM_SECRET: &str = "SENTINEL-upstream-secret";
 // gRPC sends status details as base64 in grpc-status-details-bin.
 const UPSTREAM_SECRET_BASE64: &str = "U0VOVElORUwtdXBzdHJlYW0tc2VjcmV0";
+const UPSTREAM_METHOD: &str = "pod.external.upstream.v1.UpstreamService/Inspect";
+/// What no reply may contain.
+const HIDDEN: [&str; 3] = [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64, UPSTREAM_METHOD];
+
+/// The field `upstream` of a log line.
+fn logged_upstream(line: &str) -> serde_json::Value {
+    let line: serde_json::Value = serde_json::from_str(line).unwrap();
+    line["fields"]["upstream"].clone()
+}
 
 #[derive(Clone)]
 struct SecretUpstream(Arc<Mutex<Vec<String>>>);
@@ -289,12 +306,12 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
                         .unwrap();
                     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
                     assert_eq!(response.headers()["x-request-id"], id.as_str());
-                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
-                        assert!(!format!("{:?}", response.headers()).contains(secret));
+                    for hidden in HIDDEN {
+                        assert!(!format!("{:?}", response.headers()).contains(hidden));
                     }
                     let body = response.text().await.unwrap();
-                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
-                        assert!(!body.contains(secret));
+                    for hidden in HIDDEN {
+                        assert!(!body.contains(hidden));
                     }
                     assert_eq!(
                         serde_json::from_str::<serde_json::Value>(&body).unwrap(),
@@ -322,8 +339,8 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
                     assert_eq!(status.message(), "invalid argument");
                     assert!(status.details().is_empty());
                     assert_eq!(status.metadata().get("x-request-id").unwrap(), id.as_str());
-                    for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
-                        assert!(!format!("{status:?}").contains(secret));
+                    for hidden in HIDDEN {
+                        assert!(!format!("{status:?}").contains(hidden));
                     }
                 }
             }
@@ -339,6 +356,7 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
                 "upstream gRPC status InvalidArgument"
             };
             assert!(line.contains(expected), "{line}");
+            assert_eq!(logged_upstream(line), UPSTREAM_METHOD);
             for secret in [UPSTREAM_SECRET, UPSTREAM_SECRET_BASE64] {
                 assert!(!logs.contains(secret), "secret found in logs: {secret}");
             }
