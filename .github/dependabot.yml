@@ -1,0 +1,40 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # These use each other's types, and the generated code depends on them, so they move together, also to
+      # major versions. If `proto check` then fails, run `proto gen` on the branch.
+      grpc:
+        patterns: ["tonic*", "prost*", "opentelemetry*", "axum"]
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    # Must be the version in rust-toolchain.toml. To raise it, change `channel` there, the image in the
+    # Dockerfile, and the version in README.md together.
+    ignore:
+      - dependency-name: rust
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  # The images of attached databases.
+  - package-ecosystem: docker-compose
+    directory: /.agi/verification
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]

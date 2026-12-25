@@ -1,0 +1,39 @@
+name: Dependencies
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  schedule:
+    - cron: '23 4 * * 1' # New advisories also affect code that does not change.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependencies-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-deny
+        env:
+          # Dependabot does not update these. The release lists the checksum. Also change AGENTS.md.
+          VERSION: 0.22.3
+          SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --retry 3 -sSfLO \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          printf '%s  %s\n' "$SHA256" "$name.tar.gz" | sha256sum --check
+          tar -xzf "$name.tar.gz"
+          printf '%s\n' "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - run: cargo deny --locked check

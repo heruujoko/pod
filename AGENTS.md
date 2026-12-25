@@ -32,15 +32,37 @@ Run them from the repository root.
 | `.agi/verification/scripts/test-databases.sh` | test attached databases in isolated containers |
 | `.agi/verification/scripts/verify-e2e.sh` | build the image and test it in containers |
 
-GitHub Actions runs two workflows on pull requests and on pushes to `master`. Test runs
+GitHub Actions runs three workflows on pull requests and on pushes to `master`. Test runs
 `scripts/check.sh`, the ignored compile tests of `pod-cli`, `test-databases.sh`, and `verify-e2e.sh`.
 In the template repository, it also runs `verify-e2e.sh` without the example. <!-- pod:example:line -->
 Build compiles the workspace in release mode and builds the container image, without publishing it.
+Dependencies [checks the crates](#dependencies), also once a week.
 Release runs Test on version tags such as `v1.2.3`, and then [publishes the image](README.md#release).
 In the template repository, it does nothing.
 
 If cargo reports that a package `requires rustc 1.89` or newer, a Homebrew cargo is first on the `PATH`.
 Run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+## Dependencies
+
+Dependabot proposes updates every week. `cargo deny check` reports crates with known vulnerabilities,
+licences that `deny.toml` does not allow, wildcard versions, and sources other than crates.io. It is not
+part of `scripts/check.sh`, because it needs the network and a tool of its own:
+
+```bash
+rustup run --install 1.95 cargo install --locked cargo-deny@0.22.3 # Needs a newer Rust than the service.
+cargo deny --locked check
+```
+
+If a crate has a vulnerability, update it with `cargo update -p <crate>`. Only if there is no fix, and the
+vulnerability does not affect the service, add it to `ignore` in `deny.toml`, with the reason and a date for
+checking again. From that date on, the check fails again:
+
+```toml
+ignore = [
+    { id = "RUSTSEC-0000-0000", reason = "why it does not affect the service", expiry = "2027-03-01" },
+]
+```
 
 ## Map
 
