@@ -55,11 +55,29 @@ impl Process {
         }
     }
 
-    /// Signal the process, and return its exit status and remaining logs.
-    async fn stop(mut self, signal: &str) -> (ExitStatus, String) {
+    async fn signal(&self, signal: &str) {
         let pid = self.child.id().unwrap().to_string();
         let sent = Command::new("kill").args([signal, &pid]).status().await;
         assert!(sent.unwrap().success());
+    }
+
+    async fn wait_for_log(&mut self, message: &str) -> Value {
+        timeout(PATIENCE, async {
+            loop {
+                let line = self.logs.next_line().await.unwrap().expect("exited early");
+                let value: Value = serde_json::from_str(&line).unwrap();
+                if value["fields"]["message"] == message {
+                    break value;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    /// Signal the process, and return its exit status and remaining logs.
+    async fn stop(mut self, signal: &str) -> (ExitStatus, String) {
+        self.signal(signal).await;
         let status = timeout(PATIENCE, self.child.wait()).await.unwrap().unwrap();
         let mut logs = String::new();
         let mut rest = self.logs.into_inner();
@@ -116,6 +134,56 @@ async fn both_modes_serve_and_stop_on_signals() {
     let (status, logs) = mock.stop("-TERM").await;
     assert!(status.success(), "{status}: {logs}");
     assert!(logs.contains(r#""request_id":"r-1""#), "{logs}");
+}
+
+#[tokio::test]
+async fn the_first_signal_waits_for_the_delay_before_stopping() {
+    let mut process = Process::start("mock-upstream", &[("SHUTDOWN_DELAY_MS", "1000")]).await;
+    let started = std::time::Instant::now();
+    process.signal("-TERM").await;
+    let status = timeout(PATIENCE, process.child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(status.success());
+    assert!(started.elapsed() >= Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn a_second_signal_skips_the_delay_and_zero_disables_it() {
+    for delay in ["30000", "0"] {
+        let mut process = Process::start("mock-upstream", &[("SHUTDOWN_DELAY_MS", delay)]).await;
+        process.signal("-TERM").await;
+        let value = process.wait_for_log("shutdown delay started").await;
+        assert_eq!(value["fields"]["delay_ms"], delay.parse::<u64>().unwrap());
+        if delay != "0" {
+            let ready = timeout(PATIENCE, reqwest::get(format!("{}/readyz", process.http)))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(ready.status(), 503);
+            // A separate client opens a new connection while the delay is running.
+            let health = timeout(PATIENCE, reqwest::get(format!("{}/healthz", process.http)))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(health.status(), 200);
+            process.signal("-INT").await;
+        }
+        let status = timeout(PATIENCE, process.child.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(status.success());
+        let mut logs = String::new();
+        process
+            .logs
+            .into_inner()
+            .read_to_string(&mut logs)
+            .await
+            .unwrap();
+        assert!(logs.contains("draining started"), "{logs}");
+    }
 }
 
 async fn fails_to_start(mode: &str, env: &[(&str, &str)]) -> String {

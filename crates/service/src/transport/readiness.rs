@@ -11,6 +11,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_millis(800);
 pub struct Readiness {
     checks: Arc<[Arc<dyn HealthCheck>]>,
     shutdown: CancellationToken,
+    not_ready: CancellationToken,
 }
 
 pub enum NotReady {
@@ -20,10 +21,15 @@ pub enum NotReady {
 }
 
 impl Readiness {
-    pub fn new(checks: Vec<Arc<dyn HealthCheck>>, shutdown: CancellationToken) -> Self {
+    pub fn new(
+        checks: Vec<Arc<dyn HealthCheck>>,
+        shutdown: CancellationToken,
+        not_ready: CancellationToken,
+    ) -> Self {
         Self {
             checks: checks.into(),
             shutdown,
+            not_ready,
         }
     }
 
@@ -33,11 +39,11 @@ impl Readiness {
     }
 
     pub async fn check(&self) -> Result<(), NotReady> {
-        if self.shutdown.is_cancelled() {
+        if self.shutdown.is_cancelled() || self.not_ready.is_cancelled() {
             return Err(NotReady::ShuttingDown);
         }
         let results = join_all(self.checks.iter().map(|check| passes(check.as_ref()))).await;
-        if self.shutdown.is_cancelled() {
+        if self.shutdown.is_cancelled() || self.not_ready.is_cancelled() {
             return Err(NotReady::ShuttingDown);
         }
         let failed: Vec<_> = self

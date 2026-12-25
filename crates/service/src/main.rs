@@ -5,12 +5,11 @@ use service::{
     mock_upstream,
     transport::Listeners,
 };
-use std::{future::Future, process::ExitCode, time::Duration};
+use std::{process::ExitCode, time::Duration};
 use tokio::signal::unix::{signal, SignalKind};
 
-/// How long requests in flight may continue after a stop signal. Shorter than the 10 seconds after
-/// which `docker stop` kills the process.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(8);
+/// With the default delay, draining has time to finish before the 10-second Docker stop limit.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Parser)]
 #[command(name = env!("CARGO_BIN_NAME"))]
@@ -51,7 +50,7 @@ fn main() -> ExitCode {
 }
 
 async fn run(mode: Mode) -> Result<()> {
-    let mut stop = Box::pin(stop_signal().context("installing signal handlers")?);
+    let mut stop = StopSignals::new().context("installing signal handlers")?;
     let env = |name: &str| std::env::var_os(name);
     let (server, mut app) = match mode {
         Mode::Service => {
@@ -59,7 +58,7 @@ async fn run(mode: Mode) -> Result<()> {
             // Connecting to a database may take a while, and must not delay a stop signal.
             let app = tokio::select! {
                 app = service::app(&config) => app.context("building the service")?,
-                () = &mut stop => return Ok(()),
+                () = stop.recv() => return Ok(()),
             };
             (config.server, app)
         }
@@ -71,8 +70,20 @@ async fn run(mode: Mode) -> Result<()> {
     };
     app.set_request_timeout(server.request_timeout);
     let shutdown = app.shutdown.clone();
+    let not_ready = app.not_ready.clone();
+    let delay = server.shutdown_delay;
     tokio::spawn(async move {
-        stop.await;
+        stop.recv().await;
+        not_ready.cancel();
+        tracing::info!(
+            delay_ms = delay.as_millis() as u64,
+            "shutdown delay started"
+        );
+        tokio::select! {
+            () = tokio::time::sleep(delay) => {}
+            () = stop.recv() => {}
+        }
+        tracing::info!("draining started");
         shutdown.cancel();
     });
     let listeners = Listeners::bind(server.http_addr, server.grpc_addr).await?;
@@ -87,15 +98,24 @@ async fn run(mode: Mode) -> Result<()> {
     Ok(())
 }
 
-/// Handle stop signals from now on. The future completes when the first one arrives.
-fn stop_signal() -> std::io::Result<impl Future<Output = ()>> {
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    Ok(async move {
+/// Keep both handlers installed so a second signal can shorten the delay.
+struct StopSignals {
+    terminate: tokio::signal::unix::Signal,
+    interrupt: tokio::signal::unix::Signal,
+}
+
+impl StopSignals {
+    fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            terminate: signal(SignalKind::terminate())?,
+            interrupt: signal(SignalKind::interrupt())?,
+        })
+    }
+
+    async fn recv(&mut self) {
         tokio::select! {
-            _ = terminate.recv() => {}
-            _ = interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+            _ = self.interrupt.recv() => {}
         }
-        tracing::info!("received a stop signal; draining");
-    })
+    }
 }

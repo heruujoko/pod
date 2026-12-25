@@ -26,6 +26,7 @@ esac
 
 export HTTP_ADDR="127.0.0.1:${HTTP_PORT:-8080}"
 export GRPC_ADDR="127.0.0.1:${GRPC_PORT:-50051}"
+export SHUTDOWN_DELAY_MS="${SHUTDOWN_DELAY_MS-0}"
 export LOG_FORMAT="${LOG_FORMAT:-pretty}"
 # A proxy would receive the calls meant for this machine.
 export NO_PROXY="127.0.0.1,localhost,::1" no_proxy="127.0.0.1,localhost,::1"

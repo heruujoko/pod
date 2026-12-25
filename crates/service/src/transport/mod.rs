@@ -36,6 +36,8 @@ pub struct App {
     pub grpc: Routes,
     /// Cancelling this stops both servers gracefully.
     pub shutdown: CancellationToken,
+    /// Cancelling this marks the app not ready without stopping the servers.
+    pub not_ready: CancellationToken,
     /// Time between two runs of the health checks. Tests shorten it.
     pub health_interval: Duration,
     readiness: Readiness,
@@ -106,7 +108,8 @@ impl AppBuilder {
     /// Add the probes, gRPC health and reflection, fallbacks, and request layer.
     pub fn build(self) -> App {
         let shutdown = CancellationToken::new();
-        let readiness = Readiness::new(self.checks, shutdown.clone());
+        let not_ready = CancellationToken::new();
+        let readiness = Readiness::new(self.checks, shutdown.clone(), not_ready.clone());
         let layer = |transport| RequestLayer::new(transport, self.service_name.clone());
         let request_timeout = Arc::new(AtomicU64::new(30_000));
 
@@ -138,6 +141,7 @@ impl AppBuilder {
                 .layer(layer(TransportKind::Http)),
             grpc: Routes::from(grpc),
             shutdown,
+            not_ready,
             health_interval: HEALTH_INTERVAL,
             readiness,
             grpc_health,
