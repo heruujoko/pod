@@ -125,6 +125,7 @@ the ignored compile tests of `pod-cli`, the tests against attached databases, an
 end-to-end check in parallel.
 In the template repository, it also runs the end-to-end check without the example. <!-- pod:example:line -->
 Build compiles the workspace in release mode and builds the container image, without publishing it.
+Release runs on version tags; see [Release](#release).
 
 | Command | Purpose |
 |---|---|
@@ -142,6 +143,30 @@ Build compiles the workspace in release mode and builds the container image, wit
 | `.agi/verification/scripts/test-databases.sh` | run ignored tests against attached databases |
 | `.agi/verification/scripts/verify-e2e.sh` | test the image in containers |
 | `docker build -t pod-service:local .` | build only the image |
+
+## Release
+
+To publish the image of a service, push a tag with a [semantic version](https://semver.org), without build
+metadata such as `+build1`:
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+GitHub Actions runs the tests on the tagged commit, and then publishes the image for linux/amd64 as
+`ghcr.io/<owner>/<repository>`, in lower case, with the tags `1.2.3`, `1.2`, and `latest`. A pre-release
+such as `v1.2.3-rc.1` gets only the tag `1.2.3-rc.1`. `latest` is the version that was published last,
+even if it is not the highest. In the template repository, tags publish nothing.
+
+The image appears under **Packages** on the page of the repository. A new package can be private even if
+the repository is public; its settings control who can pull it.
+
+Tags can move, so deploy the digest, which the summary of the workflow run shows:
+
+```bash
+docker pull ghcr.io/<owner>/<repository>@sha256:<digest>
+```
 
 ## Settings
 

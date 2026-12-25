@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  # In the template repository, tags mark versions of the template, and nothing is published.
+  test:
+    if: ${{ !github.event.repository.is_template }}
+    uses: ./.github/workflows/test.yml
+  publish:
+    needs: test
+    # Asks for the result, so that a skipped job within the tests cannot skip this one.
+    if: ${{ !cancelled() && needs.test.result == 'success' && !github.event.repository.is_template }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - name: Choose the image tags
+        run: |
+          number='(0|[1-9][0-9]*)'
+          identifier='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          pattern="^v($number\.$number)\.$number(-$identifier(\.$identifier)*)?$"
+          if [[ ! "$GITHUB_REF_NAME" =~ $pattern ]]; then
+            printf 'The tag must be a semantic version such as v1.2.3 or v1.2.3-rc.1, without build metadata.\n' >&2
+            exit 1
+          fi
+          tags="${GITHUB_REF_NAME#v}"
+          if [[ -z "${BASH_REMATCH[5]}" ]]; then
+            tags+=" ${BASH_REMATCH[1]} latest"
+          fi
+          printf '%s\n' "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" "TAGS=$tags" >> "$GITHUB_ENV"
+      - name: Build the image
+        run: |
+          docker build --tag "$IMAGE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" .
+      - name: Publish the image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GITHUB_TOKEN"
+          for tag in $TAGS; do
+            docker tag "$IMAGE" "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
+          docker image inspect --format 'Published `{{index .RepoDigests 0}}`' "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
