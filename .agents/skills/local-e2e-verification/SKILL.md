@@ -13,6 +13,7 @@ daemon on another machine. Do not work around a refusal.
 | Command | What it checks | Needs |
 |---|---|---|
 | `scripts/check.sh` | format, lints, tests, generated code, the refusals of the other scripts | `protoc` |
+| `.agi/verification/scripts/test-databases.sh` | ignored service tests against attached databases | Docker, free database ports |
 | `.agi/verification/scripts/verify-e2e.sh` | the image in real containers, over both transports | `protoc`, Docker, free ports |
 | `.agi/verification/scripts/stack.sh` | nothing; runs `docker compose` with the given arguments | Docker, free ports |
 | `.agi/verification/scripts/run-local.sh` | nothing; runs the service for you to try | `protoc` only for `pod-cli smoke` |

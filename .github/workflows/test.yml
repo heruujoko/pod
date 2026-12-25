@@ -34,6 +34,22 @@ jobs:
       - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
       - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       - run: cargo test --locked -p pod-cli --test scaffold -- --ignored
+  databases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+      - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - name: Attach databases in the template
+        run: |
+          if ! grep -qE '^[[:space:]]*# pod:attached:(postgres|redis)[[:space:]]*$' crates/service/Cargo.toml; then
+            cargo run -p pod-cli -- attach postgres
+            cargo run -p pod-cli -- attach redis
+          fi
+      - run: .agi/verification/scripts/test-databases.sh
   e2e:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

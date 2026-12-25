@@ -427,6 +427,8 @@ fn attach_and_init_can_run_in_either_order() {
 
 /// Attach the adapters, rename the service, and check the result as `scripts/check.sh` does.
 fn compiles(adapters: &[&str], name: Option<&str>) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(workspace) = unattached() else {
         return;
     };
