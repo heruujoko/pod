@@ -52,6 +52,7 @@ impl App {
             http,
             grpc,
             shutdown,
+            not_ready,
             readiness,
             health_interval,
             grpc_health,
@@ -108,12 +109,16 @@ impl App {
                 shutdown.clone().cancelled_owned(),
             );
         let drain_deadline = async {
-            // Ends the checks before the final status, so that a late one cannot replace it.
+            // Prioritize cancellation so an in-progress check cannot publish Serving after the
+            // service becomes unready. End checks before publishing the final status.
             tokio::select! {
+                biased;
+                () = not_ready.cancelled() => {}
                 () = shutdown.cancelled() => {}
                 () = follow_readiness => {}
             }
             set_health(ServingStatus::NotServing).await;
+            shutdown.cancelled().await;
             tokio::time::sleep(drain_timeout).await;
         };
         supervise(async { http.await }, grpc, &shutdown, drain_deadline).await

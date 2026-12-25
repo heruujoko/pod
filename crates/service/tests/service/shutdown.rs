@@ -57,6 +57,91 @@ async fn refuses_connections(endpoint: &str) {
 }
 
 #[tokio::test]
+async fn not_ready_keeps_new_connections_and_requests_open_until_drain() {
+    let upstream = HeldUpstream::new();
+    let app = app(upstream.clone());
+    let not_ready = app.not_ready.clone();
+    let server = Running::start(app).await;
+    let mut health = HealthClient::new(server.channel());
+    let request = HealthCheckRequest {
+        service: String::new(),
+    };
+    let mut watch = health.watch(request.clone()).await.unwrap().into_inner();
+    assert_eq!(
+        within("initial health", watch.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .status(),
+        ServingStatus::Serving
+    );
+
+    not_ready.cancel();
+    assert_eq!(
+        within("health change", watch.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .status(),
+        ServingStatus::NotServing
+    );
+    assert_eq!(
+        reqwest::get(format!("{}/readyz", server.http))
+            .await
+            .unwrap()
+            .status(),
+        503
+    );
+    let mut fresh_health = HealthClient::new(server.channel());
+    assert_eq!(
+        fresh_health
+            .check(request)
+            .await
+            .unwrap()
+            .into_inner()
+            .status(),
+        ServingStatus::NotServing
+    );
+    assert_eq!(
+        reqwest::get(format!("{}/healthz", server.http))
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let mut fresh_echo = server.echo_client();
+    assert_eq!(
+        fresh_echo
+            .echo(grpc_request("new", false, &[]))
+            .await
+            .unwrap()
+            .into_inner()
+            .message,
+        "new"
+    );
+    let http = spawn_http_echo(&server);
+    let mut client = server.echo_client();
+    let grpc = tokio::spawn(async move { client.echo(grpc_request("hi", true, &[])).await });
+    let _ = within("both requests", upstream.entered.acquire_many(2)).await;
+    server.shutdown.cancel();
+    refuses_connections(&server.http).await;
+    refuses_connections(&server.grpc).await;
+    upstream.release.add_permits(2);
+    assert_eq!(within("HTTP", http).await.unwrap().unwrap().status(), 200);
+    assert_eq!(
+        within("gRPC", grpc)
+            .await
+            .unwrap()
+            .unwrap()
+            .into_inner()
+            .message,
+        "hi"
+    );
+    drop((watch, health, fresh_health, fresh_echo));
+    within("shutdown", server.finished).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn requests_in_flight_complete_before_the_servers_stop() {
     let upstream = HeldUpstream::new();
     let server = Running::start(app(upstream.clone())).await;

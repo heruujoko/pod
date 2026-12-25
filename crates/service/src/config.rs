@@ -6,6 +6,7 @@
 //! | `HTTP_ADDR` | `0.0.0.0:8080` |
 //! | `GRPC_ADDR` | `0.0.0.0:50051` |
 //! | `REQUEST_TIMEOUT_MS` | `30000` |
+//! | `SHUTDOWN_DELAY_MS` | `2000` |
 //! | `EXTERNAL_<NAME>_TRANSPORT` | required: `grpc` or `http` |
 //! | `EXTERNAL_<NAME>_ENDPOINT` | required |
 //! | `EXTERNAL_<NAME>_TIMEOUT_MS` | `3000` |
@@ -33,6 +34,7 @@ pub struct ServerConfig {
     pub http_addr: SocketAddr,
     pub grpc_addr: SocketAddr,
     pub request_timeout: Duration,
+    pub shutdown_delay: Duration,
 }
 
 /// Settings of one outgoing dependency. Not `Debug`, because the endpoint may carry credentials.
@@ -88,7 +90,14 @@ impl ServerConfig {
             "a whole number of milliseconds from 1 to 4294967295",
             |value| value.parse::<NonZeroU32>().ok(),
         );
+        let shutdown_delay = reader.read(
+            "SHUTDOWN_DELAY_MS",
+            Some("2000"),
+            "a whole number of milliseconds from 0 to 4294967295",
+            |value| value.parse::<u32>().ok(),
+        );
         Some(Self {
+            shutdown_delay: Duration::from_millis(shutdown_delay?.into()),
             request_timeout: Duration::from_millis(timeout?.get().into()),
             service_name: service_name?,
             http_addr: http_addr?,
@@ -222,6 +231,26 @@ mod tests {
     #[track_caller]
     fn problems(result: Result<Config, ConfigError>) -> Vec<String> {
         result.err().expect("must be rejected").problems
+    }
+
+    #[test]
+    fn shutdown_delay_is_validated() {
+        for value in ["", "-1", "1.5", "4294967296"] {
+            assert!(config(&[("SHUTDOWN_DELAY_MS", value)]).is_err(), "{value}");
+        }
+        assert_eq!(
+            config(&[]).unwrap().server.shutdown_delay,
+            Duration::from_secs(2)
+        );
+        for (value, millis) in [("0", 0), ("4294967295", u32::MAX)] {
+            assert_eq!(
+                config(&[("SHUTDOWN_DELAY_MS", value)])
+                    .unwrap()
+                    .server
+                    .shutdown_delay,
+                Duration::from_millis(millis.into())
+            );
+        }
     }
 
     #[test]

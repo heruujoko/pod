@@ -49,7 +49,13 @@ in a handler gives the caller a generic internal error; the log has its location
   requests. They include attached databases, and fail during shutdown.
 - They ignore upstreams on purpose. Otherwise the outage of one upstream would also take this service
   out of rotation, including the requests that do not need the upstream.
-- `/readyz` runs the checks on each request. gRPC health is updated every 2 seconds.
+- `/readyz` runs the checks on each request. gRPC health is updated every 2 seconds, and immediately
+  when a stop signal arrives.
+- On a stop signal, readiness fails immediately. The service keeps accepting requests for
+  `SHUTDOWN_DELAY_MS` (default 2000), then stops accepting and drains requests for up to 6 seconds.
+  A second stop signal skips the remaining delay. Set the platform stop timeout longer than the delay
+  plus the drain. With Kubernetes' default `terminationGracePeriodSeconds` of 30, a delay of about
+  5 to 10 seconds is reasonable; no preStop sleep is needed.
 - PostgreSQL is required at startup, because migrations run then: the process exits if it cannot
   connect. Redis is not: the process starts, and is not ready until Redis answers.
 
