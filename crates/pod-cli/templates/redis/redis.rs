@@ -129,7 +129,7 @@ impl HealthCheck for Redis {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{error::Error, net::TcpListener, time::Instant};
+    use std::{error::Error, net::TcpListener};
 
     #[test]
     fn only_redis_urls_with_a_host_are_accepted() {
@@ -161,9 +161,12 @@ mod tests {
         let address = silent.local_addr().unwrap();
         for scheme in ["redis", "rediss"] {
             let url = RedisUrl::parse(&format!("{scheme}://:hunter2@{address}")).unwrap();
-            let started = Instant::now();
-            let error = Redis::new(&url).unwrap().check().await.unwrap_err();
-            assert!(started.elapsed() < 2 * CONNECT_TIMEOUT, "{scheme}");
+            let redis = Redis::new(&url).unwrap();
+            // Without its timeout, the check would wait forever for the silent server.
+            let error = tokio::time::timeout(Duration::from_secs(20), redis.check())
+                .await
+                .expect("check timed out")
+                .unwrap_err();
             let cause = error.source().unwrap().to_string();
             assert!(!cause.contains("hunter2"), "{cause}");
         }

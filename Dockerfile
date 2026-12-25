@@ -1,5 +1,5 @@
-# The production image, which contains only the service binary. The same image also runs the mock
-# upstream (`--mode mock-upstream`) for local verification.
+# The production image, which contains only the service binary.
+# It also runs the mock upstream (`--mode mock-upstream`) for local verification. pod:example:line
 
 FROM rust:1.90-bookworm AS chef
 # The newest version that supports Rust 1.90.

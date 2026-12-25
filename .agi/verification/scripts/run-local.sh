@@ -4,8 +4,11 @@
 #   run-local.sh           run the service until Ctrl-C
 #   run-local.sh --check   only check that every dependency is local, and start nothing
 #
-# Ports: HTTP_PORT (8080), GRPC_PORT (50051), UPSTREAM_HTTP_PORT (8081), UPSTREAM_GRPC_PORT (50052).
-# UPSTREAM_TRANSPORT selects grpc (default) or http.
+# Ports: HTTP_PORT (8080), GRPC_PORT (50051).
+# pod:example:start
+# Of the mock upstream: UPSTREAM_HTTP_PORT (8081), UPSTREAM_GRPC_PORT (50052). UPSTREAM_TRANSPORT
+# selects grpc (default) or http.
+# pod:example:end
 set -euo pipefail
 
 CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
@@ -32,12 +35,14 @@ export LOG_FORMAT="${LOG_FORMAT:-pretty}"
 export NO_PROXY="127.0.0.1,localhost,::1" no_proxy="127.0.0.1,localhost,::1"
 
 # Always override the endpoints: values inherited from the shell may point to a shared environment.
+# pod:example:start
 export EXTERNAL_UPSTREAM_TRANSPORT="${UPSTREAM_TRANSPORT:-grpc}"
 if [[ "$EXTERNAL_UPSTREAM_TRANSPORT" == http ]]; then
   export EXTERNAL_UPSTREAM_ENDPOINT="http://127.0.0.1:${UPSTREAM_HTTP_PORT:-8081}"
 else
   export EXTERNAL_UPSTREAM_ENDPOINT="http://127.0.0.1:${UPSTREAM_GRPC_PORT:-50052}"
 fi
+# pod:example:end
 # pod:attach:local-env
 
 # Keep this last: it must see the environment that the service gets. Both run through `cargo run`,

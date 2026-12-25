@@ -1,6 +1,6 @@
 //! The HTTP application, called without a network.
 
-use crate::support::{app, NoUpstream};
+use crate::fixture;
 use axum::{
     body::{to_bytes, Body},
     http::{
@@ -34,15 +34,19 @@ fn request(method: Method, uri: &str) -> Request<Body> {
 }
 
 fn post(content_type: &str, body: impl Into<Body>) -> Request<Body> {
-    let mut request = request(Method::POST, "/v1/echo").map(|_| body.into());
+    let mut request = request(Method::POST, "/probe").map(|_| body.into());
     request
         .headers_mut()
         .insert(CONTENT_TYPE, content_type.parse().unwrap());
     request
 }
 
+fn test_app() -> App {
+    fixture::app(|meta, probe| async move { Ok(fixture::reply(meta, probe)) })
+}
+
 #[tokio::test]
-async fn echo_reports_this_services_view_of_the_metadata() {
+async fn probe_reports_this_services_view_of_the_metadata() {
     let mut request = post("application/json", r#"{"message":"hi"}"#);
     let headers = request.headers_mut();
     headers.insert("x-caller-service", "tester".parse().unwrap());
@@ -52,7 +56,7 @@ async fn echo_reports_this_services_view_of_the_metadata() {
             .parse()
             .unwrap(),
     );
-    let (status, headers, body) = send(&app(NoUpstream), request).await;
+    let (status, headers, body) = send(&test_app(), request).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["x-request-id"], "r-1");
     assert_eq!(
@@ -68,23 +72,20 @@ async fn echo_reports_this_services_view_of_the_metadata() {
 
 #[tokio::test]
 async fn every_rejection_uses_the_error_envelope() {
-    let app = app(NoUpstream);
+    let app = test_app();
     let json = |body: &str| post("application/json", body.to_owned());
     let get = |uri| request(Method::GET, uri);
     let bad = (StatusCode::BAD_REQUEST, "INVALID_ARGUMENT");
     let missing = (StatusCode::NOT_FOUND, "NOT_FOUND");
     let wrong_method = (StatusCode::METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED");
     for (case, request, (expected_status, code)) in [
-        ("empty message", json("{}"), bad),
         ("malformed JSON", json("{"), bad),
         ("wrong field type", json(r#"{"message":1}"#), bad),
         ("wrong content type", post("text/plain", "{}"), bad),
         ("body too large", json(&" ".repeat(3 << 20)), bad),
-        ("bad query", get("/v1/echo/x?forwardUpstream=maybe"), bad),
-        ("bad path", get("/v1/echo/%FF"), bad),
         ("unknown route", get("/v1/absent"), missing),
         ("root", get("/"), missing),
-        ("wrong method", get("/v1/echo"), wrong_method),
+        ("wrong method", get("/probe"), wrong_method),
         (
             "wrong method on a probe",
             request(Method::POST, "/healthz"),
@@ -104,18 +105,9 @@ async fn every_rejection_uses_the_error_envelope() {
 }
 
 #[tokio::test]
-async fn an_empty_message_names_the_field() {
-    let (_, _, body) = send(&app(NoUpstream), post("application/json", "{}")).await;
-    assert_eq!(
-        body["error"]["details"],
-        json!([{ "field": "message", "message": "must not be empty" }])
-    );
-}
-
-#[tokio::test]
 async fn a_wrong_method_lists_the_allowed_ones() {
-    let app = app(NoUpstream);
-    let (_, headers, _) = send(&app, request(Method::GET, "/v1/echo")).await;
+    let app = test_app();
+    let (_, headers, _) = send(&app, request(Method::GET, "/probe")).await;
     assert_eq!(headers[ALLOW], "POST");
     let (_, headers, _) = send(&app, request(Method::POST, "/readyz")).await;
     assert_eq!(headers[ALLOW], "GET,HEAD");
@@ -124,7 +116,7 @@ async fn a_wrong_method_lists_the_allowed_ones() {
 #[tokio::test]
 async fn a_request_id_is_generated_for_unknown_routes() {
     let request = Request::get("/absent").body(Body::empty()).unwrap();
-    let (_, headers, body) = send(&app(NoUpstream), request).await;
+    let (_, headers, body) = send(&test_app(), request).await;
     assert!(!headers["x-request-id"].is_empty());
     assert_eq!(
         headers["x-request-id"],
@@ -162,17 +154,17 @@ impl HealthCheck for Check {
     }
 }
 
-fn app_with_checks(checks: Vec<Check>) -> App {
+fn app_checks(checks: Vec<Check>) -> App {
     let checks = checks
         .into_iter()
         .map(|check| Arc::new(check) as Arc<dyn HealthCheck>)
         .collect();
-    service::app_with("echo", Arc::new(NoUpstream), checks)
+    App::builder("test").health_checks(checks).build()
 }
 
 #[tokio::test]
 async fn probes_succeed_when_every_check_passes() {
-    let app = app_with_checks(vec![Check("database", Behavior::Pass)]);
+    let app = app_checks(vec![Check("database", Behavior::Pass)]);
     for (uri, expected) in [("/healthz", "ok"), ("/readyz", "ready")] {
         let (status, _, body) = send(&app, request(Method::GET, uri)).await;
         assert_eq!(status, StatusCode::OK);
@@ -183,7 +175,7 @@ async fn probes_succeed_when_every_check_passes() {
 // Time is paused, so the timeout of the hanging check elapses at once.
 #[tokio::test(start_paused = true)]
 async fn readiness_names_failed_checks_without_their_causes() {
-    let app = app_with_checks(vec![
+    let app = app_checks(vec![
         Check("database", Behavior::Fail),
         Check("queue", Behavior::Pass),
         Check("cache", Behavior::Hang),
@@ -211,7 +203,7 @@ async fn readiness_names_failed_checks_without_their_causes() {
 #[tokio::test(start_paused = true)]
 async fn readiness_checks_run_concurrently() {
     let barrier = Arc::new(Barrier::new(2));
-    let app = app_with_checks(vec![
+    let app = app_checks(vec![
         Check("a", Behavior::Meet(barrier.clone())),
         Check("b", Behavior::Meet(barrier)),
     ]);
@@ -223,7 +215,7 @@ async fn readiness_checks_run_concurrently() {
 
 #[tokio::test]
 async fn shutdown_ends_readiness_but_not_liveness() {
-    let app = app(NoUpstream);
+    let app = App::builder("test").build();
     app.shutdown.cancel();
     let (status, _, body) = send(&app, request(Method::GET, "/readyz")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
@@ -253,7 +245,9 @@ async fn shutdown_during_readiness_check_returns_unavailable() {
         entered: tokio::sync::Semaphore::new(0),
         release: tokio::sync::Semaphore::new(0),
     });
-    let app = service::app_with("echo", Arc::new(NoUpstream), vec![check.clone()]);
+    let app = App::builder("test")
+        .health_checks(vec![check.clone()])
+        .build();
     let router = app.http.clone();
     let task = tokio::spawn(async move {
         router
@@ -282,7 +276,7 @@ async fn contracts_cannot_bind_the_paths_of_the_probes() {
     assert_eq!(source.matches(".route(").count(), served.len());
     assert_eq!(served, pod_cli::proto::PROBE_PATHS);
 
-    let app = App::builder("echo").build();
+    let app = App::builder("test").build();
     for path in pod_cli::proto::PROBE_PATHS {
         let (status, ..) = send(&app, request(Method::GET, path)).await;
         assert_eq!(status, 200, "{path}");

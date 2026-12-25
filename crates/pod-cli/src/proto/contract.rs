@@ -126,11 +126,11 @@ pub fn descriptors(proto_dir: &Path) -> Result<(Vec<(Side, String)>, DescriptorP
             names.push((side, name));
         }
     }
-    ensure!(
-        !names.is_empty(),
-        "no contracts found in {}/api or {0}/external",
-        proto_dir.display()
-    );
+    if names.is_empty() {
+        // `protoc` does not accept an empty list. A service may have no contracts yet.
+        ensure!(proto_dir.is_dir(), "{} is missing", proto_dir.display());
+        return Ok((names, DescriptorPool::global()));
+    }
     let pool = compile(proto_dir, names.iter().map(|(_, name)| name.as_str()))?;
     Ok((names, pool))
 }

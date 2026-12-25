@@ -25,14 +25,16 @@ Run them from the repository root.
 | `cargo run -p pod-cli -- proto gen` | regenerate the code after changing `proto/` |
 | `cargo run -p pod-cli -- proto check` | fail if the generated code is stale |
 | `cargo run -p pod-cli -- attach postgres` | add PostgreSQL; `attach redis` adds Redis, `attach --list` shows both |
+| `cargo run -p pod-cli -- remove-example` | remove the Echo example of the template <!-- pod:example:line --> |
 | `.agi/verification/scripts/stack.sh up -d --build --wait` | start the local stack; `stack.sh down -v` removes it |
 | `.agi/verification/scripts/run-local.sh` | run the service against the local stack |
 | `.agi/verification/scripts/test-databases.sh` | test attached databases in isolated containers |
 | `.agi/verification/scripts/verify-e2e.sh` | build the image and test it in containers |
 
 GitHub Actions runs two workflows on pull requests and on pushes to `master`. Test runs
-`scripts/check.sh`, the ignored attach compile tests, `test-databases.sh`, and `verify-e2e.sh`. Build
-compiles the workspace in release mode and builds the container image, without publishing it.
+`scripts/check.sh`, the ignored compile tests of `pod-cli`, `test-databases.sh`, and `verify-e2e.sh`.
+In the template repository, it also runs `verify-e2e.sh` without the example. <!-- pod:example:line -->
+Build compiles the workspace in release mode and builds the container image, without publishing it.
 
 If cargo reports that a package `requires rustc 1.89` or newer, a Homebrew cargo is first on the `PATH`.
 Run `export PATH="$HOME/.cargo/bin:$PATH"`.
@@ -70,7 +72,7 @@ Paths are below `crates/service/`, except for `proto/`.
 
 | What | Where |
 |---|---|
-| Incoming RPC | contract in `proto/api/`, implementation in `src/controllers/`, wiring in `app_with` in `src/lib.rs` |
+| Incoming RPC | contract in `proto/api/`, implementation in `src/controllers/`, wiring in `src/lib.rs` |
 | Business rule | `src/service/` |
 | Domain type or its validation | `src/domain/` |
 | Outgoing call | contract in `proto/external/`, port trait in `src/domain/`, adapter in `src/externals/` |

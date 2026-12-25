@@ -1,8 +1,4 @@
-use pod_core::{RequestMeta, Result};
-use service::{
-    domain::echo::{ObservedMeta, Upstream},
-    transport::Listeners,
-};
+mod support;
 use std::{
     io::{self, Write},
     sync::{Arc, Mutex},
@@ -20,16 +16,6 @@ impl Write for Capture {
         Ok(())
     }
 }
-struct Failing;
-#[async_trait::async_trait]
-impl Upstream for Failing {
-    async fn inspect(&self, meta: &RequestMeta) -> Result<ObservedMeta> {
-        if meta.baggage.get("kind").is_some_and(|kind| kind == "panic") {
-            panic!("SENTINEL-private-panic");
-        }
-        std::future::pending().await
-    }
-}
 #[tokio::test(flavor = "current_thread")]
 async fn errors_have_one_safe_log_and_correct_completion() {
     let capture = Capture::default();
@@ -41,11 +27,18 @@ async fn errors_have_one_safe_log_and_correct_completion() {
             .finish(),
     );
     pod_core::logging::install_panic_hook();
-    let mut app = service::app_with("echo", Arc::new(Failing), vec![]);
+    let mut app = support::app(|meta, _| async move {
+        if meta.baggage.get("kind").is_some_and(|kind| kind == "panic") {
+            panic!("SENTINEL-private-panic");
+        }
+        std::future::pending().await
+    });
     app.set_request_timeout(Duration::from_millis(20));
     let shutdown = app.shutdown.clone();
     let address = "127.0.0.1:0".parse().unwrap();
-    let listeners = Listeners::bind(address, address).await.unwrap();
+    let listeners = service::transport::Listeners::bind(address, address)
+        .await
+        .unwrap();
     let http = format!("http://{}", listeners.http_addr().unwrap());
     let grpc = format!("http://{}", listeners.grpc_addr().unwrap());
     let server = tokio::spawn(app.serve(listeners, Duration::from_secs(1)));
@@ -57,17 +50,17 @@ async fn errors_have_one_safe_log_and_correct_completion() {
     for (kind, code, grpc_code) in [("panic", 500, "13"), ("timeout", 504, "4")] {
         let id = format!("http-{kind}");
         let response = client
-            .post(format!("{http}/v1/echo"))
+            .post(format!("{http}/probe"))
             .header("x-request-id", &id)
             .header("x-baggage-kind", kind)
-            .json(&serde_json::json!({"message":"x", "forwardUpstream":true}))
+            .json(&serde_json::json!({"message":"x", "hold":true}))
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), code);
         let id = format!("grpc-{kind}");
         let response = grpc_client
-            .post(format!("{grpc}/pod.api.echo.v1.EchoService/Echo"))
+            .post(format!("{grpc}/test.Probe/Call"))
             .header("content-type", "application/grpc")
             .header("te", "trailers")
             .header("x-request-id", &id)

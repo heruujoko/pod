@@ -71,8 +71,8 @@ pub fn init(root: &Path, name: &str) -> Result<()> {
             by_hand.push(path);
         }
     }
-    for path in edits.apply()? {
-        println!("wrote {path}");
+    for line in edits.apply()? {
+        println!("{line}");
     }
     for path in by_hand {
         println!("left {path}: rename `{current}` by hand where it means the service");
@@ -117,7 +117,7 @@ fn binary_name(manifest: &str) -> Result<String> {
 
 /// Markdown files at the root and in the documentation directories, except the plans, which are
 /// history.
-fn documents(root: &Path) -> Result<Vec<String>> {
+pub(crate) fn documents(root: &Path) -> Result<Vec<String>> {
     let mut found = Vec::new();
     let mut pending = vec![String::new()];
     while let Some(dir) = pending.pop() {

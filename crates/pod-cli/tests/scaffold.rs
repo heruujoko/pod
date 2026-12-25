@@ -1,7 +1,7 @@
-//! `attach` and `init`, run as a user would in copies of this workspace.
+//! `attach`, `init`, and `remove-example`, run as a user would in copies of this workspace.
 //!
 //! The tests of `attach` need a workspace without adapters, so they do nothing in a service that has
-//! one. Those that compile the result are slow and need the crates.io index. Run them with
+//! one. Those of `remove-example` do nothing once the example is removed. Those that compile the result are slow and need the crates.io index. Run them with
 //! `cargo test --locked -p pod-cli --test scaffold -- --ignored`.
 
 use std::{
@@ -27,6 +27,11 @@ const COPIED: [&str; 9] = [
     "proto",
     "rust-toolchain.toml",
 ];
+/// What `remove-example` changes besides.
+const DOCUMENTS: [&str; 3] = [".agents", "AGENTS.md", "README.md"];
+/// It must not make rustfmt break lines.
+const LONGEST_NAME: &str = "a-name-that-has-the-maximum-length-of-40";
+const EXAMPLE_CONTRACT: &str = "proto/api/echo.proto";
 
 type Tree = BTreeMap<String, String>;
 
@@ -57,15 +62,21 @@ fn snapshot(root: &Path) -> Tree {
     let mut tree = Tree::new();
     for entry in fs::read_dir(root).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
-        read_tree(root, &name, &mut tree);
+        if name != ".git" {
+            read_tree(root, &name, &mut tree);
+        }
     }
     tree
 }
 
 /// A copy of this workspace.
 fn copy() -> TempDir {
+    copy_of(&COPIED)
+}
+
+fn copy_of(paths: &[&str]) -> TempDir {
     let mut tree = Tree::new();
-    for path in COPIED {
+    for path in paths {
         read_tree(&root(), path, &mut tree);
     }
     let dir = tempfile::tempdir().unwrap();
@@ -85,9 +96,47 @@ fn unattached() -> Option<TempDir> {
     Some(copy())
 }
 
+/// A committed copy of this workspace and its documents, unless the example is removed already.
+fn with_example() -> Option<TempDir> {
+    if !root().join(EXAMPLE_CONTRACT).exists() {
+        eprintln!("skipped: this workspace has no example");
+        return None;
+    }
+    let workspace = copy_of(&[&COPIED[..], &DOCUMENTS].concat());
+    git(workspace.path(), &["init", "--quiet"]);
+    commit(workspace.path());
+    Some(workspace)
+}
+
+/// Use only the repository in the current directory, even if a Git hook runs these tests.
+fn ignore_outer_repository(command: &mut Command) -> &mut Command {
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        command.env_remove(name);
+    }
+    command
+}
+
+#[track_caller]
+fn git(root: &Path, args: &[&str]) {
+    let status = ignore_outer_repository(&mut Command::new("git"))
+        .args(["-c", "user.name=test", "-c", "user.email=test@localhost"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=none"])
+        .args(["-c", "core.excludesFile=none"])
+        .args(args)
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn commit(root: &Path) {
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "--quiet", "--allow-empty", "-m", "test"]);
+}
+
 /// Run `pod-cli` with `cargo` in place of the real one, which `attach` uses to update Cargo.lock.
 fn run_with(cargo: &str, root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_pod-cli"))
+    ignore_outer_repository(&mut Command::new(env!("CARGO_BIN_EXE_pod-cli")))
         .args(args)
         .env("CARGO", cargo)
         .current_dir(root)
@@ -425,21 +474,278 @@ fn attach_and_init_can_run_in_either_order() {
     assert!(snapshot(one.path()) == snapshot(other.path()));
 }
 
-/// Attach the adapters, rename the service, and check the result as `scripts/check.sh` does.
-fn compiles(adapters: &[&str], name: Option<&str>) {
+/// Whether the text names a part of the example.
+fn names_example(path: &str, text: &str) -> bool {
+    let names: &[&str] = if path.ends_with(".sh") {
+        // There, `echo` is usually the command.
+        &["Echo", "/echo", "_echo"]
+    } else {
+        &["Echo", "echo"]
+    };
+    let upstream = ["mock-upstream", "mock_upstream", "mock upstream"];
+    let settings = ["EXTERNAL_UPSTREAM", "UPSTREAM_TRANSPORT", "UPSTREAM_HTTP"];
+    let mut names = names.iter().chain(&upstream).chain(&settings);
+    names.any(|name| text.contains(name))
+}
+
+#[test]
+fn removing_the_example_leaves_no_trace_and_can_be_repeated() {
+    let Some(workspace) = with_example() else {
+        return;
+    };
+    let root = workspace.path();
+    let output = run(root, &["remove-example"]);
+    for line in [
+        "removed proto/api/echo.proto",
+        "removed crates/service/src/generated/api/echo.rs",
+        "wrote README.md",
+        "scripts/check.sh",
+    ] {
+        assert!(output.contains(line), "missing `{line}` in: {output}");
+    }
+    run(root, &["proto", "check"]);
+
+    let removed = snapshot(root);
+    for (path, contents) in &removed {
+        // The tools stay as they are, and the plans are history.
+        if path.starts_with("crates/pod-cli/") || path.starts_with("docs/plans/") {
+            continue;
+        }
+        assert!(!names_example(path, path), "{path} is left");
+        for line in contents.lines() {
+            let left = line.contains("pod:example") || names_example(path, line);
+            assert!(!left, "left in {path}: {line}");
+        }
+    }
+
+    // The changes are not committed, but nothing is left to do.
+    let output = run(root, &["remove-example"]);
+    assert!(output.contains("already removed"), "{output}");
+    assert!(removed == snapshot(root));
+}
+
+#[test]
+fn removing_the_example_again_keeps_changes() {
+    let Some(workspace) = with_example() else {
+        return;
+    };
+    let root = workspace.path();
+    run(root, &["remove-example"]);
+    commit(root);
+    let generated = "crates/service/src/generated";
+    git(root, &["checkout", "--quiet", "HEAD^", "--", generated]);
+    edit(root, &format!("{generated}/mod.rs"), |code| {
+        code + "// mine\n"
+    });
+    let changed = snapshot(root);
+    let output = run(root, &["remove-example"]);
+    assert!(output.contains("already removed"), "{output}");
+    assert!(changed == snapshot(root), "the change was lost");
+}
+
+#[test]
+fn the_example_is_not_removed_if_another_contract_uses_it() {
+    let Some(workspace) = with_example() else {
+        return;
+    };
+    let root = workspace.path();
+    write(
+        root,
+        "proto/api/own.proto",
+        r#"syntax = "proto3";
+package own.v1;
+import "api/echo.proto";
+message Own { pod.api.echo.v1.EchoRequest request = 1; }
+"#,
+    );
+    run(root, &["proto", "gen"]);
+    commit(root);
+    let error = refuses(root, &["remove-example"]);
+    for expected in ["api/own.proto", "api/echo.proto", "without the example"] {
+        assert!(error.contains(expected), "missing `{expected}`: {error}");
+    }
+}
+
+#[test]
+fn the_example_is_not_removed_from_files_that_git_ignores() {
+    let Some(workspace) = with_example() else {
+        return;
+    };
+    let root = workspace.path();
+    write(root, ".gitignore", "NOTES.md\n");
+    commit(root);
+    // Without a marked place, it would not be changed.
+    write(root, "NOTES.md", "mine\n");
+    write(root, "docs/NOTES.md", "mine <!-- pod:example:line -->\n");
+    let error = refuses(root, &["remove-example"]);
+    assert!(error.contains("docs/NOTES.md"), "{error}");
+    fs::remove_file(root.join("docs/NOTES.md")).unwrap();
+    run(root, &["remove-example"]);
+}
+
+#[test]
+fn the_example_can_be_removed_at_any_time() {
+    let result = |commands: [&[&str]; 4]| {
+        let workspace = with_example()?;
+        for args in commands {
+            run(workspace.path(), args);
+            commit(workspace.path());
+        }
+        Some(snapshot(workspace.path()))
+    };
+    if unattached().is_none() {
+        return;
+    }
+    let remove: &[&str] = &["remove-example"];
+    let init: &[&str] = &["init", "new-name"];
+    let (postgres, redis): (&[&str], &[&str]) = (&["attach", "postgres"], &["attach", "redis"]);
+    let Some(first) = result([remove, init, postgres, redis]) else {
+        return;
+    };
+    for order in [
+        [init, remove, redis, postgres],
+        [postgres, remove, init, redis],
+        [redis, postgres, init, remove],
+    ] {
+        let other = result(order).unwrap();
+        for (path, contents) in &first {
+            assert!(other.get(path) == Some(contents), "{path} in {order:?}");
+        }
+        assert_eq!(first.len(), other.len());
+    }
+}
+
+#[test]
+fn code_of_the_service_outlives_the_example() {
+    let Some(workspace) = with_example() else {
+        return;
+    };
+    let root = workspace.path();
+    let contract = "syntax = \"proto3\";\npackage own.v1;\nmessage Own {}\n";
+    write(root, "proto/api/own.proto", contract);
+    run(root, &["proto", "gen"]);
+    for module in ["controllers", "domain", "service"] {
+        let path = format!("crates/service/src/{module}/mod.rs");
+        edit(root, &path, |code| code + "pub mod own;\n");
+    }
+    // Rewritten documents have no marked places.
+    write(root, "README.md", "# Mine\n");
+    fs::remove_dir_all(root.join(".github")).unwrap();
+    commit(root);
+
+    run(root, &["remove-example"]);
+    let removed = snapshot(root);
+    assert_eq!(removed["README.md"], "# Mine\n");
+    assert_eq!(removed["proto/api/own.proto"], contract);
+    assert!(removed.contains_key("crates/service/src/generated/api/own.rs"));
+    assert!(removed["crates/service/src/domain/mod.rs"].ends_with("\n\npub mod own;\n"));
+}
+
+#[test]
+fn the_example_is_not_removed_if_a_place_was_changed() {
+    let Some(workspace) = with_example() else {
+        return;
+    };
+    let root = workspace.path();
+    #[track_caller]
+    fn refuses_after(
+        root: &Path,
+        path: &str,
+        expected: &str,
+        change: impl FnOnce(String) -> String,
+    ) {
+        edit(root, path, change);
+        commit(root);
+        let error = refuses(root, &["remove-example"]);
+        assert!(error.contains(path), "missing `{path}`: {error}");
+        assert!(error.contains(expected), "missing `{expected}`: {error}");
+        git(root, &["reset", "--quiet", "--hard", "HEAD^"]);
+    }
+    let mut places = 0;
+    for (path, contents) in snapshot(root) {
+        if path.starts_with("crates/pod-cli/")
+            || path.starts_with(".github/")
+            || path.ends_with(".md")
+        {
+            continue;
+        }
+        let marked = contents
+            .lines()
+            .filter(|line| line.contains("pod:example:"));
+        let marked: Vec<_> = marked.collect();
+        places += marked.len();
+        // The first and the last one of each file.
+        for line in marked.first().into_iter().chain(marked.last()) {
+            let expected = if line.contains(":line") {
+                "restore them"
+            } else {
+                "the comment"
+            };
+            refuses_after(root, &path, expected, |text| text.replacen(line, "", 1));
+        }
+    }
+    assert!(places > 40, "{places}");
+
+    refuses_after(root, COMPOSE, "`mock-upstream` is used", |yaml| {
+        yaml.replace(
+            "      SERVICE_NAME: service\n",
+            "      OWN: http://mock-upstream\n",
+        )
+    });
+    let domain = "crates/service/src/domain/echo.rs";
+    fs::remove_file(root.join(domain)).unwrap();
+    commit(root);
+    let error = refuses(root, &["remove-example"]);
+    assert!(error.contains(&format!("cannot read {domain}")), "{error}");
+}
+
+#[test]
+fn the_example_is_not_removed_if_changes_would_be_lost() {
+    let Some(workspace) = with_example() else {
+        return;
+    };
+    let root = workspace.path();
+    // The tool does not touch this one.
+    edit(root, "Cargo.toml", |toml| toml + "# mine\n");
+    for path in ["crates/service/src/mock_upstream.rs", "Dockerfile"] {
+        edit(root, path, |text| text + "// mine\n");
+        let error = refuses(root, &["remove-example"]);
+        assert!(error.contains("commit or stash"), "{error}");
+        assert!(
+            error.contains(path) && !error.contains("Cargo.toml"),
+            "{error}"
+        );
+        git(root, &["checkout", "--", path]);
+    }
+
+    let history = root.join(".git");
+    fs::rename(&history, root.join("history")).unwrap();
+    // Even if the temporary directory is in a repository, that one does not have these files.
+    let error = refuses(root, &["remove-example"]);
+    assert!(
+        error.contains("`git status` failed") || error.contains("commit or stash"),
+        "{error}"
+    );
+    fs::rename(root.join("history"), &history).unwrap();
+    run(root, &["remove-example"]);
+}
+
+/// Run the commands, and check the result as `scripts/check.sh` does.
+fn compiles(commands: &[&[&str]]) {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(workspace) = unattached() else {
+    let workspace = if commands.contains(&&["remove-example"][..]) {
+        unattached().and_then(|_| with_example())
+    } else {
+        unattached()
+    };
+    let Some(workspace) = workspace else {
         return;
     };
     let root = workspace.path();
     let cargo = std::env::var("CARGO").unwrap();
-    let commands = adapters
-        .iter()
-        .map(|adapter| ["attach", adapter])
-        .chain(name.map(|name| ["init", name]));
     for args in commands {
-        let output = run_with(&cargo, root, &args);
+        let output = run_with(&cargo, root, args);
         assert!(output.status.success(), "{args:?}: {output:?}");
     }
     for args in [
@@ -461,21 +767,38 @@ fn compiles(adapters: &[&str], name: Option<&str>) {
 #[test]
 #[ignore = "slow, and needs the crates.io index"]
 fn postgres_compiles() {
-    compiles(&["postgres"], None);
+    compiles(&[&["attach", "postgres"]]);
 }
 
 #[test]
 #[ignore = "slow, and needs the crates.io index"]
 fn redis_compiles() {
-    compiles(&["redis"], None);
+    compiles(&[&["attach", "redis"]]);
 }
 
 #[test]
 #[ignore = "slow, and needs the crates.io index"]
 fn both_compile_in_a_renamed_service() {
-    // The longest name, because it must not make rustfmt break lines.
-    compiles(
-        &["redis", "postgres"],
-        Some("a-name-that-has-the-maximum-length-of-40"),
-    );
+    compiles(&[
+        &["attach", "redis"],
+        &["attach", "postgres"],
+        &["init", LONGEST_NAME],
+    ]);
+}
+
+#[test]
+#[ignore = "slow, and needs the crates.io index"]
+fn a_service_without_the_example_compiles() {
+    compiles(&[&["remove-example"]]);
+}
+
+#[test]
+#[ignore = "slow, and needs the crates.io index"]
+fn both_compile_in_a_renamed_service_without_the_example() {
+    compiles(&[
+        &["remove-example"],
+        &["attach", "postgres"],
+        &["attach", "redis"],
+        &["init", LONGEST_NAME],
+    ]);
 }

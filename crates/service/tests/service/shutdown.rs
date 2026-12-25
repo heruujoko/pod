@@ -1,9 +1,5 @@
-use crate::support::{app, grpc_request, within, NoUpstream, Running};
-use pod_core::{RequestMeta, Result};
-use service::{
-    domain::echo::{ObservedMeta, Upstream},
-    transport::Listeners,
-};
+use crate::fixture::{self, request, within, Running};
+use service::transport::Listeners;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -16,12 +12,12 @@ use tonic_health::pb::{
 
 /// Holds each call until the test releases it.
 #[derive(Clone)]
-struct HeldUpstream {
+struct HeldHandler {
     entered: Arc<Semaphore>,
     release: Arc<Semaphore>,
 }
 
-impl HeldUpstream {
+impl HeldHandler {
     fn new() -> Self {
         Self {
             entered: Arc::new(Semaphore::new(0)),
@@ -30,20 +26,34 @@ impl HeldUpstream {
     }
 }
 
-#[async_trait::async_trait]
-impl Upstream for HeldUpstream {
-    async fn inspect(&self, meta: &RequestMeta) -> Result<ObservedMeta> {
-        self.entered.add_permits(1);
-        let _permit = self.release.acquire().await.unwrap();
-        Ok(ObservedMeta::from(meta))
-    }
+fn held_app(held: HeldHandler) -> service::transport::App {
+    fixture::app(move |meta, probe| {
+        let held = held.clone();
+        async move {
+            if probe.hold {
+                held.entered.add_permits(1);
+                let _permit = held.release.acquire().await.unwrap();
+            }
+            Ok(fixture::reply(meta, probe))
+        }
+    })
 }
-
-fn spawn_http_echo(
+fn grpc_request(message: &str, hold: bool) -> tonic::Request<fixture::Probe> {
+    let mut req = request(message, &[]);
+    req.get_mut().hold = hold;
+    req
+}
+fn spawn_http_probe(
     server: &Running,
 ) -> tokio::task::JoinHandle<reqwest::Result<reqwest::Response>> {
-    let url = format!("{}/v1/echo/hi?forwardUpstream=true", server.http);
-    tokio::spawn(async move { reqwest::get(url).await })
+    let url = format!("{}/probe", server.http);
+    tokio::spawn(async move {
+        reqwest::Client::new()
+            .post(url)
+            .json(&serde_json::json!({"message": "hi", "hold": true}))
+            .send()
+            .await
+    })
 }
 
 async fn refuses_connections(endpoint: &str) {
@@ -58,8 +68,8 @@ async fn refuses_connections(endpoint: &str) {
 
 #[tokio::test]
 async fn not_ready_keeps_new_connections_and_requests_open_until_drain() {
-    let upstream = HeldUpstream::new();
-    let app = app(upstream.clone());
+    let held = HeldHandler::new();
+    let app = held_app(held.clone());
     let not_ready = app.not_ready.clone();
     let server = Running::start(app).await;
     let mut health = HealthClient::new(server.channel());
@@ -109,24 +119,24 @@ async fn not_ready_keeps_new_connections_and_requests_open_until_drain() {
             .status(),
         200
     );
-    let mut fresh_echo = server.echo_client();
+    let mut fresh_client = server.client();
     assert_eq!(
-        fresh_echo
-            .echo(grpc_request("new", false, &[]))
+        fresh_client
+            .call(grpc_request("new", false))
             .await
             .unwrap()
             .into_inner()
             .message,
         "new"
     );
-    let http = spawn_http_echo(&server);
-    let mut client = server.echo_client();
-    let grpc = tokio::spawn(async move { client.echo(grpc_request("hi", true, &[])).await });
-    let _ = within("both requests", upstream.entered.acquire_many(2)).await;
+    let http = spawn_http_probe(&server);
+    let mut client = server.client();
+    let grpc = tokio::spawn(async move { client.call(grpc_request("hi", true)).await });
+    let _ = within("both requests", held.entered.acquire_many(2)).await;
     server.shutdown.cancel();
     refuses_connections(&server.http).await;
     refuses_connections(&server.grpc).await;
-    upstream.release.add_permits(2);
+    held.release.add_permits(2);
     assert_eq!(within("HTTP", http).await.unwrap().unwrap().status(), 200);
     assert_eq!(
         within("gRPC", grpc)
@@ -137,25 +147,25 @@ async fn not_ready_keeps_new_connections_and_requests_open_until_drain() {
             .message,
         "hi"
     );
-    drop((watch, health, fresh_health, fresh_echo));
+    drop((watch, health, fresh_health, fresh_client));
     within("shutdown", server.finished).await.unwrap().unwrap();
 }
 
 #[tokio::test]
 async fn requests_in_flight_complete_before_the_servers_stop() {
-    let upstream = HeldUpstream::new();
-    let server = Running::start(app(upstream.clone())).await;
-    let http = spawn_http_echo(&server);
-    let mut client = server.echo_client();
-    let grpc = tokio::spawn(async move { client.echo(grpc_request("hi", true, &[])).await });
-    let _ = within("both requests", upstream.entered.acquire_many(2)).await;
+    let held = HeldHandler::new();
+    let server = Running::start(held_app(held.clone())).await;
+    let http = spawn_http_probe(&server);
+    let mut client = server.client();
+    let grpc = tokio::spawn(async move { client.call(grpc_request("hi", true)).await });
+    let _ = within("both requests", held.entered.acquire_many(2)).await;
 
     server.shutdown.cancel();
     refuses_connections(&server.http).await;
     refuses_connections(&server.grpc).await;
     assert!(!server.finished.is_finished());
 
-    upstream.release.add_permits(2);
+    held.release.add_permits(2);
     assert_eq!(within("HTTP", http).await.unwrap().unwrap().status(), 200);
     let response = within("gRPC", grpc).await.unwrap().unwrap();
     assert_eq!(response.into_inner().message, "hi");
@@ -164,10 +174,13 @@ async fn requests_in_flight_complete_before_the_servers_stop() {
 
 #[tokio::test]
 async fn grpc_health_reports_not_serving_during_shutdown() {
-    let server = Running::start(app(NoUpstream)).await;
+    let server = Running::start(fixture::app(|meta, probe| async move {
+        Ok(fixture::reply(meta, probe))
+    }))
+    .await;
     let mut client = HealthClient::new(server.channel());
     let mut watches = Vec::new();
-    for service in ["", "pod.api.echo.v1.EchoService"] {
+    for service in ["", fixture::SERVICE] {
         let request = HealthCheckRequest {
             service: service.into(),
         };
@@ -187,11 +200,11 @@ async fn grpc_health_reports_not_serving_during_shutdown() {
 
 #[tokio::test]
 async fn draining_ends_at_the_deadline() {
-    let upstream = HeldUpstream::new();
+    let held = HeldHandler::new();
     let drain = Duration::from_millis(100);
-    let server = Running::start_with_drain(app(upstream.clone()), drain).await;
-    let _request = spawn_http_echo(&server);
-    let _ = within("the request", upstream.entered.acquire()).await;
+    let server = Running::start_with_drain(held_app(held.clone()), drain).await;
+    let _request = spawn_http_probe(&server);
+    let _ = within("the request", held.entered.acquire()).await;
 
     let started = Instant::now();
     server.shutdown.cancel();

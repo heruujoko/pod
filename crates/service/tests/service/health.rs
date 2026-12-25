@@ -1,6 +1,6 @@
 //! gRPC health agrees with `/readyz`.
 
-use crate::support::{within, NoUpstream, Running};
+use crate::fixture::{self, within, Running};
 use pod_core::{AppError, ErrorKind, HealthCheck};
 use std::{
     sync::{
@@ -37,7 +37,10 @@ impl HealthCheck for Switch {
 async fn grpc_health_follows_the_checks_and_ends_with_shutdown() {
     let check = Arc::new(Switch(AtomicBool::new(false)));
     let checks: Vec<Arc<dyn HealthCheck>> = vec![check.clone()];
-    let mut app = service::app_with("echo", Arc::new(NoUpstream), checks);
+    let mut app = fixture::app_checks(
+        |meta, probe| async move { Ok(fixture::reply(meta, probe)) },
+        checks,
+    );
     app.health_interval = INTERVAL;
     let server = Running::start(app).await;
     let readyz = || async {
@@ -47,7 +50,7 @@ async fn grpc_health_follows_the_checks_and_ends_with_shutdown() {
 
     let mut client = HealthClient::new(server.channel());
     let mut watches = Vec::new();
-    for service in ["", "pod.api.echo.v1.EchoService"] {
+    for service in ["", fixture::SERVICE] {
         let request = HealthCheckRequest {
             service: service.into(),
         };

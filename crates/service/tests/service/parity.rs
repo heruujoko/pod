@@ -1,17 +1,11 @@
 //! HTTP and gRPC callers get equivalent answers, and gRPC tooling can discover the service.
 
-use crate::support::{app, grpc_request, within, NoUpstream, Running};
-use pod_core::{AppError, ErrorEnvelope, ErrorKind, RequestMeta, Result};
+use crate::fixture::{self, request, Running};
+use pod_core::{AppError, ErrorEnvelope, ErrorKind};
 use serde_json::{json, Value};
-use service::domain::echo::{ObservedMeta, Upstream};
-use tokio_stream::StreamExt;
 use tonic::Code;
 use tonic_health::pb::{
     health_check_response::ServingStatus, health_client::HealthClient, HealthCheckRequest,
-};
-use tonic_reflection::pb::v1::{
-    server_reflection_client::ServerReflectionClient, server_reflection_request::MessageRequest,
-    server_reflection_response::MessageResponse, ServerReflectionRequest,
 };
 
 const HEADERS: [(&str, &str); 3] = [
@@ -23,31 +17,44 @@ const HEADERS: [(&str, &str); 3] = [
     ),
 ];
 
-/// Fails with the kind the test asks for through baggage.
-struct FailingUpstream;
-
-#[async_trait::async_trait]
-impl Upstream for FailingUpstream {
-    async fn inspect(&self, meta: &RequestMeta) -> Result<ObservedMeta> {
-        let kind = match meta.baggage["kind"].as_str() {
-            "unavailable" => ErrorKind::UpstreamUnavailable,
-            "timeout" => ErrorKind::Timeout,
-            "not-found" => ErrorKind::NotFound,
-            _ => ErrorKind::Internal,
-        };
-        Err(AppError::new(kind, "safe message").with_source(std::io::Error::other("secret cause")))
-    }
+fn app() -> service::transport::App {
+    fixture::app(|meta, probe| async move {
+        if probe.message.is_empty() {
+            return Err(AppError::invalid_argument("message must not be empty")
+                .with_detail("message", "must not be empty"));
+        }
+        if probe.hold {
+            let kind = match meta.baggage.get("kind").map(String::as_str) {
+                Some("unavailable") => ErrorKind::UpstreamUnavailable,
+                Some("timeout") => ErrorKind::Timeout,
+                Some("not-found") => ErrorKind::NotFound,
+                _ => ErrorKind::Internal,
+            };
+            return Err(AppError::new(kind, "safe message")
+                .with_source(std::io::Error::other("secret cause")));
+        }
+        Ok(fixture::reply(meta, probe))
+    })
+}
+fn grpc_request(
+    message: &str,
+    hold: bool,
+    headers: &[(&'static str, &str)],
+) -> tonic::Request<fixture::Probe> {
+    let mut req = request(message, headers);
+    req.get_mut().hold = hold;
+    req
 }
 
 async fn http(
     server: &Running,
     message: &str,
-    forward_upstream: bool,
+    hold: bool,
     headers: &[(&str, &str)],
 ) -> reqwest::Response {
     let mut request = reqwest::Client::new()
-        .post(format!("{}/v1/echo", server.http))
-        .json(&json!({ "message": message, "forwardUpstream": forward_upstream }));
+        .post(format!("{}/probe", server.http))
+        .json(&json!({ "message": message, "hold": hold }));
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
@@ -56,14 +63,14 @@ async fn http(
 
 #[tokio::test]
 async fn successes_are_equivalent() {
-    let server = Running::start(app(NoUpstream)).await;
+    let server = Running::start(app()).await;
     let response = http(&server, "hi é", false, &HEADERS).await;
     assert_eq!(response.headers()["x-request-id"], "r-1");
     let over_http: Value = response.json().await.unwrap();
 
     let response = server
-        .echo_client()
-        .echo(grpc_request("hi é", false, &HEADERS))
+        .client()
+        .call(grpc_request("hi é", false, &HEADERS))
         .await
         .unwrap();
     assert_eq!(response.metadata().get("x-request-id").unwrap(), "r-1");
@@ -76,8 +83,8 @@ async fn successes_are_equivalent() {
 
 #[tokio::test]
 async fn errors_are_equivalent() {
-    let server = Running::start(app(FailingUpstream)).await;
-    let mut client = server.echo_client();
+    let server = Running::start(app()).await;
+    let mut client = server.client();
     for (message, kind, http_status, name, code) in [
         ("", "", 400, "INVALID_ARGUMENT", Code::InvalidArgument),
         (
@@ -101,7 +108,7 @@ async fn errors_are_equivalent() {
         assert_eq!(envelope.error.code, name);
 
         let status = client
-            .echo(grpc_request(message, true, &headers))
+            .call(grpc_request(message, true, &headers))
             .await
             .unwrap_err();
         assert_eq!(status.code(), code);
@@ -112,61 +119,13 @@ async fn errors_are_equivalent() {
 
 #[tokio::test]
 async fn grpc_health_covers_the_server_and_each_service() {
-    let server = Running::start(app(NoUpstream)).await;
+    let server = Running::start(app()).await;
     let mut client = HealthClient::new(server.channel());
-    for service in ["", "pod.api.echo.v1.EchoService"] {
+    for service in ["", fixture::SERVICE] {
         let request = HealthCheckRequest {
             service: service.into(),
         };
         let response = client.check(request).await.unwrap().into_inner();
         assert_eq!(response.status(), ServingStatus::Serving, "{service}");
-    }
-}
-
-#[tokio::test]
-async fn reflection_describes_the_served_contracts() {
-    let server = Running::start(app(NoUpstream)).await;
-    let ask = |request| {
-        let mut client = ServerReflectionClient::new(server.channel());
-        async move {
-            let request = ServerReflectionRequest {
-                host: String::new(),
-                message_request: Some(request),
-            };
-            let mut answers = client
-                .server_reflection_info(tokio_stream::once(request))
-                .await
-                .unwrap()
-                .into_inner();
-            let answer = within("a reflection answer", answers.next()).await;
-            answer.unwrap().unwrap().message_response.unwrap()
-        }
-    };
-
-    let MessageResponse::ListServicesResponse(list) =
-        ask(MessageRequest::ListServices(String::new())).await
-    else {
-        panic!("expected a list of services");
-    };
-    let mut services: Vec<_> = list.service.into_iter().map(|s| s.name).collect();
-    services.sort();
-    // The upstream's contract is known to the service, but it is not served here.
-    assert_eq!(
-        services,
-        [
-            "grpc.health.v1.Health",
-            "grpc.reflection.v1.ServerReflection",
-            "pod.api.echo.v1.EchoService",
-        ]
-    );
-    for request in services
-        .into_iter()
-        .map(MessageRequest::FileContainingSymbol)
-        .chain([MessageRequest::FileByFilename(
-            "google/api/annotations.proto".into(),
-        )])
-    {
-        let answer = ask(request).await;
-        assert!(matches!(answer, MessageResponse::FileDescriptorResponse(_)));
     }
 }

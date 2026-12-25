@@ -1,6 +1,6 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use pod_cli::{attach, init, local_env, proto, smoke, workspace_root};
+use pod_cli::{attach, example, init, local_env, proto, smoke, workspace_root};
 
 /// Maintenance commands for a pod service.
 #[derive(Parser)]
@@ -20,6 +20,8 @@ enum Command {
         /// Such as billing-service.
         name: String,
     },
+    /// Remove the Echo example of the template, with its mock upstream and its tests.
+    RemoveExample,
     /// Add a database or cache to the service, its configuration, and the local stack.
     Attach {
         #[arg(value_enum, required_unless_present = "list")]
@@ -48,6 +50,7 @@ fn main() -> Result<()> {
         Command::Proto(ProtoCommand::Gen) => proto::generate(&root()?),
         Command::Proto(ProtoCommand::Check) => proto::check(&root()?),
         Command::Init { name } => init::init(&root()?, &name),
+        Command::RemoveExample => example::remove(&root()?),
         Command::Attach { adapter, .. } => match adapter {
             Some(adapter) => attach::attach(&root()?, adapter),
             None => attach::list(&root()?),

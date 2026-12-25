@@ -31,10 +31,12 @@ refuses() {
 }
 
 accepts EXTERNAL_BILLING_ENDPOINT=http://localhost:9000
+# pod:example:start
 # Overridden, not trusted.
 accepts EXTERNAL_UPSTREAM_ENDPOINT=http://evil.com
 # The port is part of the final URL, so it must not be able to change the host.
 refuses UPSTREAM_GRPC_PORT=1@evil.com EXTERNAL_UPSTREAM_ENDPOINT
+# pod:example:end
 
 refuses EXTERNAL_BILLING_ENDPOINT=http://127.0.0.1.evil.com
 refuses EXTERNAL_BILLING_ENDPOINT=http://localhost@evil.com

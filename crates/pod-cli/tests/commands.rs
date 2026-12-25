@@ -66,6 +66,22 @@ fn gen_is_deterministic_and_satisfies_check_from_any_directory() {
 }
 
 #[test]
+fn a_service_may_have_no_contracts() {
+    let workspace = workspace(&[("api/a.proto", CONTRACT)]);
+    let root = workspace.path();
+    succeeds("gen", root);
+    fs::remove_dir_all(root.join("proto/api")).unwrap();
+    assert!(fails("check", root).contains("extra: crates/service/src/generated/api/a.rs"));
+    succeeds("gen", root);
+    succeeds("check", root);
+    let module = fs::read_to_string(root.join(GENERATED).join("mod.rs")).unwrap();
+    assert!(module.contains("pub use descriptors::FILE_DESCRIPTOR_SET;"));
+
+    fs::remove_dir_all(root.join("proto")).unwrap();
+    assert!(fails("gen", root).contains("proto is missing"));
+}
+
+#[test]
 fn check_reports_drift_without_changing_the_tree() {
     let workspace = workspace(&[("api/a.proto", CONTRACT)]);
     let root = workspace.path();

@@ -1,35 +1,30 @@
-use crate::support::{app, grpc_request, Running};
-use pod_core::{RequestMeta, Result};
-use service::domain::echo::{ObservedMeta, Upstream};
+use crate::fixture::{self, request, Running};
 use std::time::Duration;
 use tokio_stream::StreamExt;
 use tonic::Code;
 use tonic_health::pb::{health_client::HealthClient, HealthCheckRequest};
 
-struct Slow;
-#[async_trait::async_trait]
-impl Upstream for Slow {
-    async fn inspect(&self, _: &RequestMeta) -> Result<ObservedMeta> {
-        std::future::pending().await
-    }
+fn slow() -> service::transport::App {
+    fixture::app(|_, _| async { std::future::pending().await })
 }
-struct Panics;
-#[async_trait::async_trait]
-impl Upstream for Panics {
-    async fn inspect(&self, _: &RequestMeta) -> Result<ObservedMeta> {
-        panic!("SENTINEL-private-panic")
-    }
+fn panics() -> service::transport::App {
+    fixture::app(|meta, probe| async move {
+        if probe.hold {
+            panic!("SENTINEL-private-panic");
+        }
+        Ok(fixture::reply(meta, probe))
+    })
 }
 
 #[tokio::test]
 async fn timeouts_apply_to_both_transports_and_streams_survive() {
-    let mut application = app(Slow);
+    let mut application = slow();
     application.set_request_timeout(Duration::from_millis(200));
     let server = Running::start(application).await;
     let response = reqwest::Client::new()
-        .post(format!("{}/v1/echo", server.http))
+        .post(format!("{}/probe", server.http))
         .header("x-request-id", "http-timeout")
-        .json(&serde_json::json!({"message":"x", "forwardUpstream":true}))
+        .json(&serde_json::json!({"message":"x", "hold":true}))
         .send()
         .await
         .unwrap();
@@ -47,16 +42,13 @@ async fn timeouts_apply_to_both_transports_and_streams_survive() {
         ("10m", Duration::from_secs(30)),
         ("30S", Duration::from_millis(200)),
     ] {
-        let mut application = app(Slow);
+        let mut application = slow();
         application.set_request_timeout(limit);
         let grpc_server = Running::start(application).await;
         let response = tokio::time::timeout(
             Duration::from_secs(10),
             client
-                .post(format!(
-                    "{}/pod.api.echo.v1.EchoService/Echo",
-                    grpc_server.grpc
-                ))
+                .post(format!("{}/test.Probe/Call", grpc_server.grpc))
                 .header("content-type", "application/grpc")
                 .header("te", "trailers")
                 .header("grpc-timeout", timeout)
@@ -87,11 +79,11 @@ async fn timeouts_apply_to_both_transports_and_streams_survive() {
 
 #[tokio::test]
 async fn panic_returns_internal_and_server_keeps_working() {
-    let server = Running::start(app(Panics)).await;
+    let server = Running::start(panics()).await;
     let response = reqwest::Client::new()
-        .post(format!("{}/v1/echo", server.http))
+        .post(format!("{}/probe", server.http))
         .header("x-request-id", "http-panic")
-        .json(&serde_json::json!({"message":"x", "forwardUpstream":true}))
+        .json(&serde_json::json!({"message":"x", "hold":true}))
         .send()
         .await
         .unwrap();
@@ -101,32 +93,26 @@ async fn panic_returns_internal_and_server_keeps_working() {
     assert_eq!(body["error"]["code"], "INTERNAL");
     assert_eq!(body["error"]["message"], "internal server error");
     assert_eq!(body["error"]["request_id"], "http-panic");
-    let status = server
-        .echo_client()
-        .echo(grpc_request("x", true, &[("x-request-id", "grpc-panic")]))
-        .await
-        .unwrap_err();
+    let mut panic_request = request("x", &[("x-request-id", "grpc-panic")]);
+    panic_request.get_mut().hold = true;
+    let status = server.client().call(panic_request).await.unwrap_err();
     assert_eq!(status.code(), Code::Internal);
     assert_eq!(status.message(), "internal server error");
     assert_eq!(status.metadata().get("x-request-id").unwrap(), "grpc-panic");
-    assert!(server
-        .echo_client()
-        .echo(grpc_request("x", false, &[]))
-        .await
-        .is_ok());
+    assert!(server.client().call(request("x", &[])).await.is_ok());
 }
 
 #[tokio::test]
 async fn timeout_includes_reading_http_body() {
     use tower::ServiceExt;
-    let mut application = app(Slow);
+    let mut application = slow();
     application.set_request_timeout(Duration::from_millis(20));
     let body = axum::body::Body::from_stream(futures_util::stream::pending::<
         std::result::Result<axum::body::Bytes, std::io::Error>,
     >());
     let request = axum::http::Request::builder()
         .method("POST")
-        .uri("/v1/echo")
+        .uri("/probe")
         .header("content-type", "application/json")
         .header("x-request-id", "body-timeout")
         .body(body)
