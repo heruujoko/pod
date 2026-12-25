@@ -11,7 +11,14 @@ use crate::generated::FILE_DESCRIPTOR_SET;
 use axum::{response::IntoResponse, Router};
 use pod_core::{HealthCheck, RequestLayer, TransportKind};
 use readiness::Readiness;
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tokio_util::sync::CancellationToken;
 use tonic::{server::NamedService, service::Routes};
 use tonic_health::server::{health_reporter, HealthReporter};
@@ -35,9 +42,18 @@ pub struct App {
     grpc_health: HealthReporter,
     grpc_services: Vec<&'static str>,
     service_name: String,
+    request_timeout: Arc<AtomicU64>,
 }
 
 impl App {
+    /// Set the maximum time until a response starts, for both transports.
+    pub fn set_request_timeout(&mut self, timeout: Duration) {
+        self.request_timeout.store(
+            timeout.as_millis().min(u64::MAX as u128) as u64,
+            Ordering::Relaxed,
+        );
+    }
+
     pub fn builder(service_name: &str) -> AppBuilder {
         AppBuilder {
             service_name: service_name.into(),
@@ -92,6 +108,7 @@ impl AppBuilder {
         let shutdown = CancellationToken::new();
         let readiness = Readiness::new(self.checks, shutdown.clone());
         let layer = |transport| RequestLayer::new(transport, self.service_name.clone());
+        let request_timeout = Arc::new(AtomicU64::new(30_000));
 
         let (grpc_health, health_service) = health_reporter();
         let mut reflection = tonic_reflection::server::Builder::configure()
@@ -113,7 +130,12 @@ impl AppBuilder {
             .into_axum_router();
 
         App {
-            http: http::complete(self.http, readiness.clone()).layer(layer(TransportKind::Http)),
+            http: http::complete(self.http, readiness.clone())
+                .layer(deadline::DeadlineLayer::new(
+                    TransportKind::Http,
+                    request_timeout.clone(),
+                ))
+                .layer(layer(TransportKind::Http)),
             grpc: Routes::from(grpc),
             shutdown,
             health_interval: HEALTH_INTERVAL,
@@ -121,6 +143,7 @@ impl AppBuilder {
             grpc_health,
             grpc_services: self.grpc_services,
             service_name: self.service_name,
+            request_timeout,
         }
     }
 }

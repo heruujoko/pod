@@ -2,6 +2,7 @@
 
 mod health;
 mod http;
+mod limits;
 mod parity;
 mod propagation;
 mod shutdown;

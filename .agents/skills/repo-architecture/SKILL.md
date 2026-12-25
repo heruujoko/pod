@@ -38,6 +38,10 @@ its source without sending it to the caller. The messages of `Internal`, `Upstre
 `Timeout` are fixed; the message of any other kind is sent to the caller, so never put a secret in it.
 See [upstream errors](../../../AGENTS.md#upstream-errors).
 
+`REQUEST_TIMEOUT_MS` (default 30000) limits the time until a response starts, including reading an HTTP
+body. Over gRPC a shorter deadline of the caller wins. A stream that has started is not cut off. A panic
+in a handler gives the caller a generic internal error; the log has its location, but not its text.
+
 ## Health
 
 - `GET /healthz` only says that the process answers.

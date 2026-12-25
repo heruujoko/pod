@@ -1,4 +1,5 @@
 use std::error::Error;
+use tracing_subscriber::prelude::*;
 use tracing_subscriber::{
     filter::{filter_fn, EnvFilter, FilterExt, LevelFilter},
     util::SubscriberInitExt,
@@ -21,9 +22,26 @@ pub fn init() -> Result<(), Box<dyn Error + Send + Sync>> {
             .try_init()?,
         _ => return Err(format!("invalid LOG_FORMAT: {format}").into()),
     }
+    install_panic_hook();
     Ok(())
 }
-use tracing_subscriber::prelude::*;
+
+/// Log panic locations without exposing panic payloads.
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let (file, line) = info.location().map_or(("unknown", 0), |location| {
+            (location.file(), location.line())
+        });
+        if !tracing::enabled!(tracing::Level::ERROR) {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr().lock(), "panic at {file}:{line}");
+        } else if tracing::Span::current().is_disabled() {
+            tracing::error!(file, line, "panic");
+        } else {
+            tracing::error!(file, line, error = "panic", "request error");
+        }
+    }));
+}
 
 fn request_filter<S>(
     value: &str,
