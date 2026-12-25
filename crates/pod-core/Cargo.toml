@@ -5,9 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-axum = { workspace = true, features = ["json"] }
+axum = { workspace = true, features = ["json", "matched-path"] }
 form_urlencoded = "1"
 http.workspace = true
+opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
 percent-encoding = "2"
 reqwest = { workspace = true, features = ["rustls-tls-native-roots"] }
 serde.workspace = true

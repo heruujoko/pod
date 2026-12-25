@@ -175,11 +175,14 @@ impl Running {
             .connect_lazy()
     }
     pub fn client(&self) -> Client {
-        Client(tonic::client::Grpc::new(self.channel()))
+        Client::new(self.channel())
     }
 }
 pub struct Client(tonic::client::Grpc<Channel>);
 impl Client {
+    pub fn new(channel: Channel) -> Self {
+        Self(tonic::client::Grpc::new(channel))
+    }
     pub async fn call(
         &mut self,
         request: tonic::Request<Probe>,

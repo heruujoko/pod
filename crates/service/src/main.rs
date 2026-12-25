@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use clap::Parser;
+use pod_core::telemetry;
 use service::{
     config::{Config, ServerConfig},
     transport::{App, Listeners},
@@ -7,7 +8,8 @@ use service::{
 use std::{process::ExitCode, time::Duration};
 use tokio::signal::unix::{signal, SignalKind};
 
-/// With the default delay, draining has time to finish before the 10-second Docker stop limit.
+/// With the default delay, draining and the export of the remaining telemetry, which takes at most a second,
+/// have time to finish before the 10-second Docker stop limit.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Parser)]
@@ -94,13 +96,22 @@ async fn serve(server: ServerConfig, mut app: App, mut stop: StopSignals) -> Res
         shutdown.cancel();
     });
     let listeners = Listeners::bind(server.http_addr, server.grpc_addr).await?;
+    let exporter = server
+        .otlp_endpoint
+        .map(|endpoint| telemetry::init(&endpoint, &server.service_name))
+        .transpose()
+        .context("OTEL_EXPORTER_OTLP_ENDPOINT")?;
     tracing::info!(
         service = server.service_name,
         http_addr = %listeners.http_addr()?,
         grpc_addr = %listeners.grpc_addr()?,
         "listening"
     );
-    app.serve(listeners, DRAIN_TIMEOUT).await?;
+    let result = app.serve(listeners, DRAIN_TIMEOUT).await;
+    if let Some(exporter) = exporter {
+        exporter.shutdown().await;
+    }
+    result?;
     tracing::info!("stopped");
     Ok(())
 }

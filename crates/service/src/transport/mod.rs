@@ -9,9 +9,12 @@ pub use server::Listeners;
 
 use crate::generated::FILE_DESCRIPTOR_SET;
 use axum::{response::IntoResponse, Router};
-use pod_core::{HealthCheck, RequestLayer, TransportKind};
+use pod_core::{telemetry::RUNTIME_GRPC_SERVICES, HealthCheck, RequestLayer, TransportKind};
+use prost::Message;
+use prost_types::FileDescriptorSet;
 use readiness::Readiness;
 use std::{
+    collections::HashSet,
     convert::Infallible,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -43,7 +46,7 @@ pub struct App {
     readiness: Readiness,
     grpc_health: HealthReporter,
     grpc_services: Vec<&'static str>,
-    service_name: String,
+    grpc_layer: RequestLayer,
     request_timeout: Arc<AtomicU64>,
 }
 
@@ -114,13 +117,13 @@ impl AppBuilder {
         let request_timeout = Arc::new(AtomicU64::new(30_000));
 
         let (grpc_health, health_service) = health_reporter();
+        let mut served = self.grpc_services.clone();
+        served.extend(RUNTIME_GRPC_SERVICES);
         let mut reflection = tonic_reflection::server::Builder::configure()
             .register_encoded_file_descriptor_set(FILE_DESCRIPTOR_SET)
-            .register_encoded_file_descriptor_set(tonic_health::pb::FILE_DESCRIPTOR_SET)
-            .with_service_name("grpc.health.v1.Health")
-            .with_service_name("grpc.reflection.v1.ServerReflection");
+            .register_encoded_file_descriptor_set(tonic_health::pb::FILE_DESCRIPTOR_SET);
         // The descriptors also contain the contracts of upstreams, which are not served here.
-        for name in &self.grpc_services {
+        for name in &served {
             reflection = reflection.with_service_name(*name);
         }
         let reflection_service = reflection
@@ -145,9 +148,33 @@ impl AppBuilder {
             health_interval: HEALTH_INTERVAL,
             readiness,
             grpc_health,
+            grpc_layer: layer(TransportKind::Grpc).with_grpc_methods(grpc_methods(&served)),
             grpc_services: self.grpc_services,
-            service_name: self.service_name,
             request_timeout,
         }
     }
+}
+
+/// The methods of these services, as in a gRPC path.
+fn grpc_methods(services: &[&str]) -> HashSet<String> {
+    let mut methods = HashSet::new();
+    for descriptors in [
+        FILE_DESCRIPTOR_SET,
+        tonic_health::pb::FILE_DESCRIPTOR_SET,
+        tonic_reflection::pb::v1::FILE_DESCRIPTOR_SET,
+    ] {
+        let descriptors =
+            FileDescriptorSet::decode(descriptors).expect("generated descriptors are valid");
+        for file in descriptors.file {
+            for service in &file.service {
+                let name = format!("{}.{}", file.package(), service.name());
+                // The generated descriptors also contain the contracts of upstreams.
+                if services.contains(&name.as_str()) {
+                    let paths = service.method.iter();
+                    methods.extend(paths.map(|method| format!("{name}/{}", method.name())));
+                }
+            }
+        }
+    }
+    methods
 }

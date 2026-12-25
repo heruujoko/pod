@@ -38,6 +38,11 @@ accepts EXTERNAL_UPSTREAM_ENDPOINT=http://evil.com
 refuses UPSTREAM_GRPC_PORT=1@evil.com EXTERNAL_UPSTREAM_ENDPOINT
 # pod:example:end
 
+# Removed, so that a run cannot send telemetry to a collector configured in the shell.
+for name in OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_{TRACES,METRICS}_ENDPOINT; do
+  accepts "$name=http://evil.com"
+done
+
 refuses EXTERNAL_BILLING_ENDPOINT=http://127.0.0.1.evil.com
 refuses EXTERNAL_BILLING_ENDPOINT=http://localhost@evil.com
 refuses "EXTERNAL_BILLING_ENDPOINT=http://evil.com/?x=127.0.0.1"

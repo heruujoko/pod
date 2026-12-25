@@ -29,6 +29,15 @@ async fn recorded_upstream() -> (Running, Arc<Mutex<Vec<HeaderMap>>>) {
     (Running::start(app).await, received)
 }
 
+/// The same trace and flags, but a span of this service.
+#[track_caller]
+fn assert_continues(traceparent: &str, caller: &str) {
+    assert_eq!(traceparent.len(), caller.len());
+    assert_eq!(traceparent[..36], caller[..36]);
+    assert_ne!(traceparent[36..52], caller[36..52]);
+    assert_eq!(traceparent[52..], caller[52..]);
+}
+
 async fn service_calling(transport: TransportKind, upstream: &Running) -> Running {
     let config = ExternalConfig {
         transport,
@@ -92,7 +101,9 @@ async fn metadata_reaches_the_upstream_over_every_transport_pair() {
 
             let received = std::mem::take(&mut *received.lock().unwrap());
             assert_eq!(received.len(), 1, "{case}");
-            for (name, value) in &headers {
+            let traceparent = received[0]["traceparent"].to_str().unwrap();
+            assert_continues(traceparent, TRACEPARENT);
+            for (name, value) in headers.iter().filter(|(name, _)| *name != "traceparent") {
                 let actual = received[0].get(*name).map(|value| value.to_str().unwrap());
                 let expected = match *name {
                     "x-caller-service" => Some("echo"),

@@ -1,4 +1,4 @@
-use super::{service_env, BINARY};
+use super::{collector::Collector, service_env, BINARY};
 use serde_json::Value;
 use std::{
     process::{ExitStatus, Stdio},
@@ -145,3 +145,73 @@ async fn invalid_configuration_is_reported_without_values() {
     }
     assert!(!logs.contains("hunter2"), "{logs}");
 }
+
+#[tokio::test]
+async fn an_invalid_telemetry_endpoint_is_reported_without_its_value() {
+    let env = [("OTEL_EXPORTER_OTLP_ENDPOINT", "ftp://user:hunter2@host")];
+    let logs = fails_to_start(command(&env)).await;
+    assert!(
+        logs.contains("OTEL_EXPORTER_OTLP_ENDPOINT must be"),
+        "{logs}"
+    );
+    assert!(!logs.contains("hunter2"), "{logs}");
+}
+
+service_test! { telemetry_is_flushed_before_the_process_ends {
+    let collector = Collector::start().await;
+    let process = Process::start_service(&[
+        ("SERVICE_NAME", "named"),
+        ("SHUTDOWN_DELAY_MS", "0"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", &collector.endpoint),
+        ("OTEL_SERVICE_NAME", "other"),
+    ])
+    .await;
+    reqwest::get(process.url("http_addr") + "/missing").await.unwrap();
+    process.signal("-TERM").await;
+    let (status, logs) = process.finish().await;
+    assert!(status.success(), "{status}: {logs}");
+    assert_eq!(collector.spans().len(), 1);
+    assert_eq!(collector.points().len(), 1);
+    assert_eq!(collector.service_names(), ["named", "named"]);
+}}
+
+service_test! { nothing_is_exported_without_the_setting {
+    let collector = Collector::start().await;
+    let process = Process::start_service(&[
+        ("SHUTDOWN_DELAY_MS", "0"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", ""),
+        ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", &collector.endpoint),
+        ("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", &collector.endpoint),
+    ])
+    .await;
+    reqwest::get(process.url("http_addr") + "/missing").await.unwrap();
+    process.signal("-TERM").await;
+    let (status, logs) = process.finish().await;
+    assert!(status.success(), "{status}: {logs}");
+    assert!(collector.spans().is_empty() && collector.points().is_empty());
+}}
+
+service_test! { a_collector_that_does_not_answer_delays_neither_start_nor_stop {
+    // It accepts connections, but never answers.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    for port in [silent.local_addr().unwrap().port(), 1] {
+        let endpoint = format!("http://user:hunter2@127.0.0.1:{port}");
+        let started = Instant::now();
+        let process = Process::start_service(&[
+            ("SHUTDOWN_DELAY_MS", "0"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", &endpoint),
+        ])
+        .await;
+        // Both limits leave time for a slow machine. Connecting could take 10 seconds.
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        let response = reqwest::get(process.url("http_addr") + "/missing").await;
+        assert_eq!(response.unwrap().status(), 404);
+        let started = Instant::now();
+        process.signal("-TERM").await;
+        let (status, logs) = process.finish().await;
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+        assert!(status.success(), "{status}: {logs}");
+        assert!(logs.contains("telemetry"), "{logs}");
+        assert!(!logs.contains("hunter2") && !logs.contains(&endpoint), "{logs}");
+    }
+}}

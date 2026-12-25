@@ -267,12 +267,12 @@ fn outgoing(service: &str, methods: &[Rpc]) -> TokenStream {
          }| {
             quote! {
                 async fn #name(&self, meta: &RequestMeta, req: #input) -> Result<#output> {
-                    let mut client = self.client.clone();
-                    let request = self.config.grpc_request(meta, req);
-                    self.config
-                        .grpc_call(client.#name(request))
-                        .await
-                        .map_err(|error| error.with_upstream(#full_name))
+                    pod_core::client::call(meta, #full_name, |meta| async move {
+                        let mut client = self.client.clone();
+                        let request = self.config.grpc_request(&meta, req);
+                        self.config.grpc_call(client.#name(request)).await
+                    })
+                    .await
                 }
             }
         },
@@ -422,17 +422,16 @@ fn http_call(method: &Rpc, binding: &Binding) -> TokenStream {
     quote! {
         #[doc = #doc]
         async fn #name(&self, meta: &RequestMeta, #req: #input) -> Result<#output> {
-            let result: Result<_> = async {
+            pod_core::client::call(meta, #full_name, |meta| async move {
                 #path_values
                 self.client
-                    .request(meta, Method::#verb, #path)
+                    .request(&meta, Method::#verb, #path)
                     #(#query)*
                     #body
                     .send()
                     .await
-            }
-            .await;
-            result.map_err(|error| error.with_upstream(#full_name))
+            })
+            .await
         }
     }
 }

@@ -224,3 +224,20 @@ fn code_set_actor_is_injected_over_both_transports() {
         assert_eq!(metadata.get(key).unwrap(), value);
     }
 }
+
+#[test]
+fn the_span_of_the_caller_is_replaced() {
+    for flags in ["00", "01"] {
+        let caller = format!("00-0123456789abcdef0123456789abcdef-0123456789abcdef-{flags}");
+        let mut headers = HeaderMap::new();
+        headers.insert("traceparent", caller.parse().unwrap());
+        let meta = RequestMeta::from_headers(&headers, TransportKind::Http);
+        let mut outgoing = HeaderMap::new();
+        meta.inject_headers(&mut outgoing, "test");
+        let sent = outgoing["traceparent"].to_str().unwrap();
+        assert_eq!(sent.len(), caller.len());
+        assert_eq!(sent[..36], caller[..36]);
+        assert_ne!(sent[36..52], caller[36..52]);
+        assert_eq!(sent[52..], caller[52..]);
+    }
+}

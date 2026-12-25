@@ -6,7 +6,8 @@ description: Runs and debugs the service on this machine only, natively or in co
 # Local verification
 
 Verify only against this machine, and only through the scripts below. They replace the addresses of all
-dependencies with local ones. `run-local.sh` also refuses to start if a `DATABASE_URL`, `REDIS_URL`, or
+dependencies with local ones, and ignore a telemetry collector configured in your shell. `run-local.sh`
+also refuses to start if a `DATABASE_URL`, `REDIS_URL`, or
 `EXTERNAL_*_ENDPOINT` variable points to another machine, and the scripts that use Docker refuse a
 daemon on another machine. Do not work around a refusal.
 

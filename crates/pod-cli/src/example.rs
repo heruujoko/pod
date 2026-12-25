@@ -13,7 +13,7 @@ const MARKERS: [&str; 3] = ["pod:example:start", "pod:example:end", "pod:example
 const CONTRACTS: [&str; 2] = ["api/echo.proto", "external/upstream.proto"];
 
 /// Other files that belong only to the example.
-const FILES: [&str; 12] = [
+const FILES: [&str; 13] = [
     "crates/service/src/controllers/echo.rs",
     "crates/service/src/domain/echo.rs",
     "crates/service/src/externals/upstream.rs",
@@ -21,6 +21,7 @@ const FILES: [&str; 12] = [
     "crates/service/src/service/echo.rs",
     "crates/service/tests/binary/example.rs",
     "crates/service/tests/example_request_logs.rs",
+    "crates/service/tests/example_telemetry.rs",
     "crates/service/tests/generated_code.rs",
     "crates/service/tests/service/example_http.rs",
     "crates/service/tests/service/example_propagation.rs",

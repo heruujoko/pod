@@ -4,6 +4,8 @@
 # Never prints the endpoint, which may hold credentials.
 use_local_docker() {
   local context endpoint
+  # Docker, Compose, and the builder would send their own telemetry to a collector configured in the shell.
+  unset {DOCKER_CLI_,}OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_{TRACES,METRICS}_ENDPOINT
   # Docker resolves DOCKER_HOST, DOCKER_CONTEXT, and the selected context, in that order. If DOCKER_HOST
   # is set, the context is `default`, and has that endpoint.
   if ! context=$(docker context show 2>/dev/null) || [[ -z "$context" ]] ||

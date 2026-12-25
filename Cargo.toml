@@ -16,10 +16,16 @@ axum = { version = "0.8", default-features = false }
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
 http = "1"
+# Without `internal-logs`, which logs the endpoint and the text of the collector.
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "metrics", "trace"] }
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "metrics", "trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "trace"] }
 pod-cli = { path = "crates/pod-cli" }
 pod-core = { path = "crates/pod-core" }
 proc-macro2 = "1"
 prost = "0.14"
+prost-types = "0.14"
 reqwest = { version = "0.12", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

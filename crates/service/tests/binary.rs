@@ -23,6 +23,8 @@ fn service_env() -> Vec<(&'static str, String)> {
     ]
 }
 
+#[path = "collector/mod.rs"]
+mod collector;
 #[path = "binary/runtime.rs"]
 mod runtime;
 

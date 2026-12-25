@@ -2,7 +2,7 @@
 
 use super::App;
 use anyhow::{anyhow, Context, Result};
-use pod_core::{RequestLayer, TransportKind};
+use pod_core::TransportKind;
 use std::{
     future::{pending, Future},
     net::SocketAddr,
@@ -57,7 +57,7 @@ impl App {
             health_interval,
             grpc_health,
             grpc_services,
-            service_name,
+            grpc_layer,
             request_timeout,
         } = self;
         // The empty name stands for the whole server.
@@ -98,7 +98,7 @@ impl App {
         let http = axum::serve(listeners.http, http)
             .with_graceful_shutdown(shutdown.clone().cancelled_owned());
         let grpc = Server::builder()
-            .layer(RequestLayer::new(TransportKind::Grpc, service_name))
+            .layer(grpc_layer)
             .layer(super::deadline::DeadlineLayer::new(
                 TransportKind::Grpc,
                 request_timeout,

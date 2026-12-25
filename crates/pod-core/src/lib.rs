@@ -5,6 +5,7 @@ mod layer;
 pub mod logging;
 mod meta;
 pub mod server;
+pub mod telemetry;
 
 pub use error::{AppError, ErrorBody, ErrorEnvelope, ErrorKind, FieldDetail};
 pub use health::HealthCheck;
