@@ -36,6 +36,8 @@ GitHub Actions runs two workflows on pull requests and on pushes to `master`. Te
 `scripts/check.sh`, the ignored compile tests of `pod-cli`, `test-databases.sh`, and `verify-e2e.sh`.
 In the template repository, it also runs `verify-e2e.sh` without the example. <!-- pod:example:line -->
 Build compiles the workspace in release mode and builds the container image, without publishing it.
+Release runs Test on version tags such as `v1.2.3`, and then [publishes the image](README.md#release).
+In the template repository, it does nothing.
 
 If cargo reports that a package `requires rustc 1.89` or newer, a Homebrew cargo is first on the `PATH`.
 Run `export PATH="$HOME/.cargo/bin:$PATH"`.
