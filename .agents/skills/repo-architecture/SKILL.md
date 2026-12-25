@@ -36,6 +36,7 @@ from whatever it is given, so that tests can pass fakes.
 Every layer returns `pod_core::Result`. `AppError` decides the HTTP status and the gRPC code, and logs
 its source without sending it to the caller. The messages of `Internal`, `UpstreamUnavailable`, and
 `Timeout` are fixed; the message of any other kind is sent to the caller, so never put a secret in it.
+See [upstream errors](../../../AGENTS.md#upstream-errors).
 
 ## Health
 

@@ -115,8 +115,12 @@ removes the containers, so to look at a problem more closely, reproduce it with
 
 - **There is no shell in the image**, so `docker exec` with `sh` fails. Use the logs, the HTTP and gRPC
   ports, and `docker inspect`.
-- **Follow one request:** search the logs of both containers for its `request_id`. Error responses
-  contain it too. The cause of a 500, 502, or 504 is only in the log.
+- **Follow one request:** take `request_id` from the error response or the `x-request-id` header.
+  Find its `request error` line in this service's log and read `causes`. If the only cause is an
+  upstream status, the upstream usually answered: search its log for the same request ID to find its
+  reason. If there is a local cause, such as `Connection refused` or a timeout, it may never have
+  received the call. gRPC reports a status even then, such as `Unavailable`. Upstream errors, including
+  400, 404, 409, and 429, reach the caller with a generic message; their causes are only in the log.
 - **A container exits at once:** its last log line names each invalid or missing setting. With
   PostgreSQL attached, it can also be a failed connection or migration.
 - **`/readyz` returns 503:** the response names the failed check, and the log has the cause. See
