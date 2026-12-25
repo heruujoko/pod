@@ -53,7 +53,7 @@ fn main() -> ExitCode {
 async fn run(mode: Mode) -> Result<()> {
     let mut stop = Box::pin(stop_signal().context("installing signal handlers")?);
     let env = |name: &str| std::env::var_os(name);
-    let (server, app) = match mode {
+    let (server, mut app) = match mode {
         Mode::Service => {
             let config = Config::from_lookup(env)?;
             // Connecting to a database may take a while, and must not delay a stop signal.
@@ -69,6 +69,7 @@ async fn run(mode: Mode) -> Result<()> {
             (server, app)
         }
     };
+    app.set_request_timeout(server.request_timeout);
     let shutdown = app.shutdown.clone();
     tokio::spawn(async move {
         stop.await;

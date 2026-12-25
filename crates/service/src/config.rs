@@ -5,6 +5,7 @@
 //! | `SERVICE_NAME` | the name of the binary |
 //! | `HTTP_ADDR` | `0.0.0.0:8080` |
 //! | `GRPC_ADDR` | `0.0.0.0:50051` |
+//! | `REQUEST_TIMEOUT_MS` | `30000` |
 //! | `EXTERNAL_<NAME>_TRANSPORT` | required: `grpc` or `http` |
 //! | `EXTERNAL_<NAME>_ENDPOINT` | required |
 //! | `EXTERNAL_<NAME>_TIMEOUT_MS` | `3000` |
@@ -31,6 +32,7 @@ pub struct ServerConfig {
     pub service_name: String,
     pub http_addr: SocketAddr,
     pub grpc_addr: SocketAddr,
+    pub request_timeout: Duration,
 }
 
 /// Settings of one outgoing dependency. Not `Debug`, because the endpoint may carry credentials.
@@ -80,7 +82,14 @@ impl ServerConfig {
         let parse = |value: &str| value.parse().ok();
         let http_addr = reader.read("HTTP_ADDR", Some("0.0.0.0:8080"), address, parse);
         let grpc_addr = reader.read("GRPC_ADDR", Some("0.0.0.0:50051"), address, parse);
+        let timeout = reader.read(
+            "REQUEST_TIMEOUT_MS",
+            Some("30000"),
+            "a whole number of milliseconds from 1 to 4294967295",
+            |value| value.parse::<NonZeroU32>().ok(),
+        );
         Some(Self {
+            request_timeout: Duration::from_millis(timeout?.get().into()),
             service_name: service_name?,
             http_addr: http_addr?,
             grpc_addr: grpc_addr?,
@@ -213,6 +222,24 @@ mod tests {
     #[track_caller]
     fn problems(result: Result<Config, ConfigError>) -> Vec<String> {
         result.err().expect("must be rejected").problems
+    }
+
+    #[test]
+    fn request_timeout_is_validated() {
+        assert_eq!(
+            config(&[]).unwrap().server.request_timeout,
+            Duration::from_secs(30)
+        );
+        for value in ["0", "-1", "1.5", "4294967296"] {
+            assert!(config(&[("REQUEST_TIMEOUT_MS", value)]).is_err(), "{value}");
+        }
+        assert_eq!(
+            config(&[("REQUEST_TIMEOUT_MS", "1")])
+                .unwrap()
+                .server
+                .request_timeout,
+            Duration::from_millis(1)
+        );
     }
 
     #[test]

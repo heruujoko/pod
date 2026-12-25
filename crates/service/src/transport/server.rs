@@ -57,6 +57,7 @@ impl App {
             grpc_health,
             grpc_services,
             service_name,
+            request_timeout,
         } = self;
         // The empty name stands for the whole server.
         let set_health = |status| {
@@ -97,7 +98,10 @@ impl App {
             .with_graceful_shutdown(shutdown.clone().cancelled_owned());
         let grpc = Server::builder()
             .layer(RequestLayer::new(TransportKind::Grpc, service_name))
-            .layer(super::deadline::DeadlineLayer)
+            .layer(super::deadline::DeadlineLayer::new(
+                TransportKind::Grpc,
+                request_timeout,
+            ))
             .add_routes(grpc)
             .serve_with_incoming_shutdown(
                 TcpIncoming::from(listeners.grpc).with_nodelay(Some(true)),
