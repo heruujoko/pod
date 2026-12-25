@@ -1,5 +1,5 @@
 use http::{HeaderMap, HeaderValue};
-use pod_core::{AppError, RequestMeta, TransportKind};
+use pod_core::{Actor, AppError, RequestMeta, TransportKind};
 
 #[test]
 fn metadata_round_trips_and_synthesizes_traceparent() {
@@ -10,7 +10,7 @@ fn metadata_round_trips_and_synthesizes_traceparent() {
     headers.insert("authorization", HeaderValue::from_static("secret"));
     let meta = RequestMeta::from_headers(&headers, TransportKind::Http);
     assert_eq!(meta.request_id, "request-123");
-    assert_eq!(meta.actor.as_ref().unwrap().user_id, "user-1");
+    assert!(meta.actor.is_none());
     assert!(meta.traceparent.as_ref().unwrap().contains(&meta.trace_id));
     let mut outgoing = HeaderMap::new();
     meta.inject_headers(&mut outgoing, "test-service");
@@ -35,12 +35,17 @@ fn grpc_metadata_round_trips() {
     let mut incoming = tonic::metadata::MetadataMap::new();
     incoming.insert("x-request-id", "rpc-123".parse().unwrap());
     incoming.insert("x-actor-id", "user-1".parse().unwrap());
+    incoming.insert("x-tenant-id", "tenant".parse().unwrap());
+    incoming.insert("x-actor-roles", "admin,dev".parse().unwrap());
     let meta = RequestMeta::from_metadata(&incoming);
     let mut outgoing = tonic::metadata::MetadataMap::new();
     meta.inject_metadata(&mut outgoing, "rpc-service");
     assert_eq!(outgoing.get("x-request-id").unwrap(), "rpc-123");
     assert_eq!(outgoing.get("x-caller-service").unwrap(), "rpc-service");
-    assert_eq!(outgoing.get("x-actor-id").unwrap(), "user-1");
+    assert!(meta.actor.is_none());
+    for name in ["x-actor-id", "x-tenant-id", "x-actor-roles"] {
+        assert!(outgoing.get(name).is_none());
+    }
 }
 
 #[test]
@@ -125,16 +130,13 @@ fn metadata_limits_and_actor_contract() {
     );
     let m = RequestMeta::from_headers(&h, TransportKind::Http);
     assert_eq!(m.trace_id, "0123456789abcdef0123456789abcdef");
-    assert_eq!(
-        m.actor.as_ref().unwrap().tenant_id.as_deref(),
-        Some("tenant")
-    );
-    assert_eq!(m.actor.as_ref().unwrap().roles, ["admin", "viewer"]);
+    assert!(m.actor.is_none());
     assert_eq!(m.caller_service.as_deref(), Some("upstream"));
     let mut out = HeaderMap::new();
     m.inject_headers(&mut out, "self");
-    assert_eq!(out["x-tenant-id"], "tenant");
-    assert_eq!(out["x-actor-roles"], "admin,viewer");
+    for name in ["x-actor-id", "x-tenant-id", "x-actor-roles"] {
+        assert!(!out.contains_key(name));
+    }
     assert_eq!(out["x-caller-service"], "self");
 }
 
@@ -199,4 +201,26 @@ fn all_error_mappings_and_upstream_round_trips() {
         .contains("401"));
     let e = AppError::invalid_argument("invalid").with_detail("field", "required");
     assert_eq!(e.envelope("req").error.details[0].field, "field");
+}
+
+#[test]
+fn code_set_actor_is_injected_over_both_transports() {
+    let mut meta = RequestMeta::from_headers(&HeaderMap::new(), TransportKind::Http);
+    meta.actor = Some(Actor {
+        user_id: "user".into(),
+        tenant_id: Some("tenant".into()),
+        roles: vec!["admin".into(), "viewer".into()],
+    });
+    let mut headers = HeaderMap::new();
+    meta.inject_headers(&mut headers, "service");
+    let mut metadata = tonic::metadata::MetadataMap::new();
+    meta.inject_metadata(&mut metadata, "service");
+    for (key, value) in [
+        ("x-actor-id", "user"),
+        ("x-tenant-id", "tenant"),
+        ("x-actor-roles", "admin,viewer"),
+    ] {
+        assert_eq!(headers[key], value);
+        assert_eq!(metadata.get(key).unwrap(), value);
+    }
 }

@@ -65,7 +65,7 @@ where
         } else {
             request.method().to_string()
         };
-        let span = tracing::info_span!("request", service = %self.layer.service, transport = ?self.layer.transport, request_id = %meta.request_id, trace_id = %meta.trace_id, caller_service = meta.caller_service.as_deref().unwrap_or(""), actor_id = meta.actor.as_ref().map_or("", |a| a.user_id.as_str()), operation = %operation);
+        let span = tracing::info_span!("request", service = %self.layer.service, transport = ?self.layer.transport, request_id = %meta.request_id, trace_id = %meta.trace_id, caller_service = meta.caller_service.as_deref().unwrap_or(""), actor_id = tracing::field::Empty, operation = %operation);
         request.extensions_mut().insert(meta.clone());
         let started = Instant::now();
         let future = {

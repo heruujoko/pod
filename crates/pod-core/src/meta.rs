@@ -9,7 +9,7 @@ pub enum TransportKind {
     Grpc,
 }
 
-// Actor headers are trusted only at a gateway boundary that strips caller-supplied values.
+// Nothing in the template sets an actor. Request headers are ignored because any caller can forge them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Actor {
     pub user_id: String,
@@ -79,19 +79,6 @@ impl RequestMeta {
                 &Uuid::now_v7().simple().to_string()[16..]
             ))
         });
-        let actor = value(headers, "x-actor-id").map(|user_id| Actor {
-            user_id,
-            tenant_id: value(headers, "x-tenant-id"),
-            roles: value(headers, "x-actor-roles")
-                .map(|v| {
-                    v.split(',')
-                        .map(str::trim)
-                        .filter(|v| !v.is_empty())
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
-        });
         let mut baggage = BTreeMap::new();
         for (key, val) in headers {
             let Some(suffix) = key.as_str().strip_prefix("x-baggage-") else {
@@ -118,7 +105,7 @@ impl RequestMeta {
             trace_id,
             traceparent,
             caller_service: value(headers, "x-caller-service"),
-            actor,
+            actor: None,
             baggage,
             transport,
         }

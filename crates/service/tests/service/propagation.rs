@@ -96,7 +96,7 @@ async fn metadata_reaches_the_upstream_over_every_transport_pair() {
                 let actual = received[0].get(*name).map(|value| value.to_str().unwrap());
                 let expected = match *name {
                     "x-caller-service" => Some("echo"),
-                    "authorization" => None,
+                    "authorization" | "x-actor-id" | "x-tenant-id" | "x-actor-roles" => None,
                     _ => Some(value.as_str()),
                 };
                 assert_eq!(actual, expected, "{case}: {name}");
