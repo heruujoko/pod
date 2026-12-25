@@ -1,12 +1,12 @@
 use std::error::Error;
 use tracing_subscriber::{
-    filter::{EnvFilter, LevelFilter},
+    filter::{filter_fn, EnvFilter, FilterExt, LevelFilter},
     util::SubscriberInitExt,
     Layer,
 };
 
 pub fn init() -> Result<(), Box<dyn Error + Send + Sync>> {
-    let filter = parse_filter(&env_or_default("LOG_LEVEL", "info")?)?;
+    let filter = request_filter(&env_or_default("LOG_LEVEL", "info")?)?;
     let format = env_or_default("LOG_FORMAT", "json")?;
     match format.as_str() {
         "json" => tracing_subscriber::registry()
@@ -24,6 +24,18 @@ pub fn init() -> Result<(), Box<dyn Error + Send + Sync>> {
     Ok(())
 }
 use tracing_subscriber::prelude::*;
+
+fn request_filter<S>(
+    value: &str,
+) -> Result<impl tracing_subscriber::layer::Filter<S> + Clone, String>
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    Ok(parse_filter(value)?.or(filter_fn(|metadata| {
+        metadata.is_span() && metadata.name() == "request" && metadata.target() == "pod_core::layer"
+    })
+    .with_max_level_hint(LevelFilter::INFO)))
+}
 
 pub fn log_error(error: &crate::AppError) {
     let mut chain = Vec::new();
@@ -126,6 +138,43 @@ mod tests {
             ("debug elsewhere", false),
         ] {
             assert_eq!(logs.contains(message), logged, "{message}: {logs}");
+        }
+    }
+
+    #[test]
+    fn request_span_is_retained_without_enabling_extra_events() {
+        for (level, logged) in [
+            ("error", true),
+            ("warn", true),
+            ("info", true),
+            ("off", false),
+            ("off,service=debug", true),
+            ("error,service=debug", true),
+        ] {
+            let capture = Capture::default();
+            let writer = capture.clone();
+            let layer = tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(move || writer.clone())
+                .with_filter(request_filter(level).unwrap());
+            tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+                let span = tracing::info_span!(target: "pod_core::layer", "request", request_id = "request-1", trace_id = "trace-1", operation = "GET /test");
+                let _entered = span.enter();
+                tracing::error!(target: "service", "failed");
+                tracing::info!(target: "pod_core::layer", "request completed");
+            });
+            let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+            assert_eq!(logs.contains("failed"), logged, "{level}: {logs}");
+            if logged {
+                for value in ["request-1", "trace-1", "GET /test"] {
+                    assert!(logs.contains(value), "{level}: {logs}");
+                }
+            }
+            assert_eq!(
+                logs.contains("request completed"),
+                level == "info",
+                "{level}: {logs}"
+            );
         }
     }
 }
