@@ -76,6 +76,10 @@ Next, [add your own RPC](.agents/skills/repo-architecture/SKILL.md#recipe-add-an
 
 ## Commands
 
+GitHub Actions runs two workflows on pull requests and pushes to `master`. Test runs the local checks,
+the ignored attach compile tests, and the container end-to-end check in parallel. Build compiles the
+workspace in release mode and builds the container image, without publishing it.
+
 | Command | Purpose |
 |---|---|
 | `scripts/check.sh` | check format, lints, tests, and generated code; run it before every commit |
