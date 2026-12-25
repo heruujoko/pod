@@ -32,6 +32,111 @@ impl Write for Capture {
 
 struct Failing;
 
+#[tokio::test(flavor = "current_thread")]
+async fn invalid_input_never_reaches_logs() {
+    let capture = Capture::default();
+    let writer = capture.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let app = EchoServiceHttpRouter::router(Arc::new(Failing))
+        .layer(RequestLayer::new(TransportKind::Http, "echo"));
+    for (method, uri, body) in [
+        (
+            "POST",
+            "/v1/echo",
+            r#"{"message":"hi","forwardUpstream":"SENTINEL-body"}"#,
+        ),
+        ("POST", "/v1/echo", r#"{"message":"SENTINEL-malformed",!}"#),
+        ("GET", "/v1/echo/hi?forwardUpstream=SENTINEL-query", ""),
+    ] {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(request).await.unwrap().status(), 400);
+    }
+    let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert!(!logs.contains("SENTINEL"), "{logs}");
+    for expected in ["data", "syntax", "line", "column"] {
+        assert!(logs.contains(expected), "{logs}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reader_errors_hide_values_in_debug_and_logs() {
+    use axum::{
+        routing::{get, post},
+        Router,
+    };
+    use pod_core::server::HttpRequest;
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    struct Input {
+        number: u32,
+    }
+    async fn body(request: axum::extract::Request) -> axum::response::Response {
+        let mut request = HttpRequest::new(request);
+        let error = request.json::<Input>().await.err().unwrap();
+        assert!(!format!("{error:?}").contains("SENTINEL"));
+        request.respond::<()>(Err(error))
+    }
+    async fn query(request: axum::extract::Request) -> axum::response::Response {
+        let mut request = HttpRequest::new(request);
+        let error = request.query::<Input>(&["number"]).err().unwrap();
+        assert!(!format!("{error:?}").contains("SENTINEL"));
+        request.respond::<()>(Err(error))
+    }
+    async fn path(request: axum::extract::Request) -> axum::response::Response {
+        let mut request = HttpRequest::new(request);
+        let error = request.path::<u32>(0, "number").await.unwrap_err();
+        assert!(!format!("{error:?}").contains("SENTINEL"));
+        request.respond::<()>(Err(error))
+    }
+    let capture = Capture::default();
+    let writer = capture.clone();
+    let _guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let app = Router::new()
+        .route("/body", post(body))
+        .route("/query", get(query))
+        .route("/path/{number}", get(path));
+    for (method, uri, body) in [
+        ("POST", "/body", r#"{"number":"SENTINEL-body"}"#),
+        ("POST", "/body", r#"{"number":"SENTINEL-malformed",!}"#),
+        ("GET", "/query?number=SENTINEL-query", ""),
+        ("GET", "/path/SENTINEL-path", ""),
+    ] {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 400);
+        let bytes = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let envelope: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        if !uri.eq("/body") || body.contains("SENTINEL-body") {
+            assert_eq!(envelope["error"]["details"][0]["field"], "number");
+        }
+    }
+    let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+    assert!(!logs.contains("SENTINEL"), "{logs}");
+    let _ = Input { number: 1 }.number;
+}
+
 #[async_trait::async_trait]
 impl EchoServiceController for Failing {
     async fn echo(&self, _: RequestMeta, _: EchoRequest) -> Result<EchoResponse> {

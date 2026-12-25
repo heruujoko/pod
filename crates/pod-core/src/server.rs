@@ -9,7 +9,7 @@ use axum::{
 };
 use http::{request::Parts, HeaderValue};
 use serde::{de::DeserializeOwned, Serialize};
-use std::{fmt::Display, str::FromStr};
+use std::{error::Error, fmt::Display, str::FromStr};
 
 /// An incoming HTTP request. Every method that reads input reports failure as an `AppError`, so
 /// Axum's plain-text rejections never reach the caller.
@@ -42,9 +42,7 @@ impl HttpRequest {
         *request.extensions_mut() = self.parts.extensions.clone();
         match Json::from_request(request, &()).await {
             Ok(Json(value)) => Ok(value),
-            Err(rejection) => {
-                Err(AppError::invalid_argument(rejection.body_text()).with_source(rejection))
-            }
+            Err(rejection) => Err(safe_json_error(&rejection)),
         }
     }
 
@@ -68,9 +66,14 @@ impl HttpRequest {
             .join("&");
         let input = serde_urlencoded::Deserializer::new(form_urlencoded::parse(query.as_bytes()));
         serde_path_to_error::deserialize(input).map_err(|error| {
-            let reason = error.inner().to_string();
-            AppError::invalid_argument(format!("invalid query parameters: {reason}"))
-                .with_detail(error.path().to_string(), reason)
+            let path = error.path().to_string();
+            let field = fields
+                .iter()
+                .copied()
+                .find(|field| *field == path)
+                .unwrap_or("");
+            AppError::invalid_argument("invalid query parameters")
+                .with_detail(field, "invalid value")
         })
     }
 
@@ -86,14 +89,14 @@ impl HttpRequest {
         };
         let params = RawPathParams::from_request_parts(&mut self.parts, &())
             .await
-            .map_err(|rejection| invalid(rejection.body_text()))?;
+            .map_err(|_| invalid("invalid value".into()))?;
         let (_, value) = params
             .iter()
             .nth(index)
             .ok_or_else(|| invalid("missing".into()))?;
         value
             .parse()
-            .map_err(|error: T::Err| invalid(error.to_string()))
+            .map_err(|_: T::Err| invalid("invalid value".into()))
     }
 
     pub fn respond<T: Serialize>(self, result: Result<T>) -> Response {
@@ -110,6 +113,50 @@ impl HttpRequest {
         }
         response
     }
+}
+
+fn safe_json_error(rejection: &axum::extract::rejection::JsonRejection) -> AppError {
+    let mut source: Option<&(dyn Error + 'static)> = Some(rejection);
+    let mut path = None;
+    while let Some(error) = source {
+        if let Some(error) = error.downcast_ref::<serde_path_to_error::Error<serde_json::Error>>() {
+            path = Some(error.path().to_string());
+            return json_error(error.inner(), path);
+        }
+        if let Some(error) = error.downcast_ref::<serde_json::Error>() {
+            return json_error(error, path);
+        }
+        source = error.source();
+    }
+    use axum::extract::rejection::JsonRejection;
+    let message = match rejection {
+        JsonRejection::MissingJsonContentType(_) => {
+            "Expected request with `Content-Type: application/json`"
+        }
+        JsonRejection::BytesRejection(_) => "Failed to buffer the request body",
+        _ => "invalid JSON body",
+    };
+    AppError::invalid_argument(message)
+}
+
+fn json_error(error: &serde_json::Error, path: Option<String>) -> AppError {
+    let category = match error.classify() {
+        serde_json::error::Category::Data => "data",
+        serde_json::error::Category::Syntax => "syntax",
+        serde_json::error::Category::Eof => "eof",
+        serde_json::error::Category::Io => "io",
+    };
+    let mut result = AppError::invalid_argument(format!(
+        "invalid JSON {category} at line {} column {}",
+        error.line(),
+        error.column()
+    ));
+    if category == "data" {
+        if let Some(path) = path {
+            result = result.with_detail(path, "invalid value");
+        }
+    }
+    result
 }
 
 pub fn grpc_meta<T>(request: &tonic::Request<T>) -> RequestMeta {

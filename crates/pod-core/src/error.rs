@@ -17,12 +17,22 @@ pub enum ErrorKind {
     Internal,
 }
 
-#[derive(Debug)]
 pub struct AppError {
     pub kind: ErrorKind,
     message: String,
     details: Vec<FieldDetail>,
     source: Option<Box<dyn Error + Send + Sync>>,
+}
+
+impl fmt::Debug for AppError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppError")
+            .field("kind", &self.kind)
+            .field("message", &self.message)
+            .field("details", &"[redacted]")
+            .field("source", &self.source)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
