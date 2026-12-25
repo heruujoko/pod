@@ -1,12 +1,13 @@
 # pod-service
 
 A backend service in Rust that serves the same API over HTTP and gRPC. It is built from the `pod`
-template: you clone the repository once per service, rename it, and replace the example API, Echo, with
-your own.
+template: you create a repository from the template for each service, rename it, and replace the
+example API, Echo, with your own.
 
 - The API is defined by Protobuf contracts in `proto/`. The code for both transports is generated from
   them and checked in.
-- The request ID, trace, caller, and user of each request are logged and passed on to other services.
+- Request IDs, trace IDs, and caller services are logged; request and trace context are passed to
+  other services. Identity headers are ignored until you add authentication.
 - PostgreSQL and Redis can be added with one command each.
 - Everything can be verified on your own machine, without a shared environment.
 
@@ -29,21 +30,38 @@ The scripts in this repository do this themselves.
 
 ## Start a new service from the template
 
-Do this once. If the title above is already the name of your service, skip the second command.
+Do this once. If the title above is already the name of your service, it is done.
+
+Create a repository with **Use this template** on GitHub, or use the command below. Do not fork:
+GitHub does not allow a fork of your own repository in the same account.
 
 ```bash
-git clone git@github.com:heruujoko/pod.git billing-service && cd billing-service
+gh repo create billing-service --template heruujoko/pod --private --clone
+cd billing-service
 cargo run -p pod-cli -- init billing-service
 scripts/check.sh
+git add . && git commit -m "Initialize service"
 ```
 
 `init` renames the binary, the image, the default `SERVICE_NAME`, the local Compose project, and these
-documents. The crate stays `crates/service`. Afterwards, point `origin` to the repository of your
-service:
+documents. The crate stays `crates/service`.
+
+## Take later fixes from the template
+
+A service made from the template has no common history with it, so merging does not work. Template
+versions are tags such as `v0.1.0`; the version in `crates/pod-core/Cargo.toml` records the version
+the service started from. Fetch template tags under a separate prefix and apply the desired changes:
 
 ```bash
-git remote set-url origin <URL of your repository>
+git fetch --no-tags https://github.com/heruujoko/pod.git 'refs/tags/*:refs/template/*'
+git diff refs/template/v0.1.0 refs/template/v0.2.0 -- Cargo.toml crates/pod-core crates/pod-cli |
+  git apply --3way
+cargo check --workspace
+scripts/check.sh
 ```
+
+Replace the example versions with yours. Resolve any conflicts before `cargo check`, which also updates
+`Cargo.lock`, and commit everything together.
 
 ## Run and verify it
 

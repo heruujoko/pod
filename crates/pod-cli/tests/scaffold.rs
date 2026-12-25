@@ -16,8 +16,9 @@ const MANIFEST: &str = "crates/service/Cargo.toml";
 const COMPOSE: &str = ".agi/verification/docker-compose.yml";
 const ADAPTERS: [&str; 2] = ["postgres", "redis"];
 /// Everything that a build, `attach`, or `init` reads.
-const COPIED: [&str; 8] = [
+const COPIED: [&str; 9] = [
     ".agi",
+    ".github",
     "Cargo.lock",
     "Cargo.toml",
     "Dockerfile",
