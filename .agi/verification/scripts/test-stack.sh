@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Test that stack.sh and verify-e2e.sh refuse a Docker daemon on another machine, and how stack.sh calls
-# Compose. Uses a fake `docker`, and starts nothing.
+# Test the Docker guards and how stack.sh calls Compose. Uses a fake `docker`, and starts nothing.
 set -euo pipefail
 
 scripts="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,6 +14,7 @@ fail() {
 mkdir "$temp/bin"
 cat >"$temp/bin/docker" <<'STUB'
 #!/usr/bin/env bash
+echo called >>"$FAKE_CALLS"
 case "$1 ${2:-}" in
   "context show") echo chosen ;;
   "context inspect")
@@ -25,13 +25,14 @@ case "$1 ${2:-}" in
 esac
 STUB
 chmod +x "$temp/bin/docker"
-export FAKE_LOG="$temp/log"
+export FAKE_LOG="$temp/log" FAKE_CALLS="$temp/calls"
 
 # with_docker <endpoint> <command...>
 with_docker() {
   local endpoint=$1
   shift
   : >"$FAKE_LOG"
+  : >"$FAKE_CALLS"
   # HOME, because verify-e2e.sh prefers the programs in ~/.cargo/bin.
   env HOME="$temp" PATH="$temp/bin:$PATH" FAKE_ENDPOINT="$endpoint" "$@" 2>&1
 }
@@ -45,6 +46,27 @@ for endpoint in tcp://evil:2375 ssh://user@evil http://evil npipe:////./pipe/evi
     [[ "$output" == *"refusing to use Docker"* ]] || fail "wrong error for '$endpoint': $output"
     [[ "$output" != *evil* ]] || fail "$command printed the endpoint '$endpoint'"
     [[ ! -s "$FAKE_LOG" ]] || fail "$command used Docker: $(cat "$FAKE_LOG")"
+  done
+done
+
+# The database script must skip Docker without adapters and refuse a remote daemon otherwise.
+mkdir -p "$temp/db/.agi/verification" "$temp/db/crates/service"
+cp -R "$scripts" "$temp/db/.agi/verification/scripts"
+: >"$temp/db/crates/service/Cargo.toml"
+with_docker tcp://evil:2375 "$temp/db/.agi/verification/scripts/test-databases.sh" || fail "unattached script failed"
+[[ ! -s "$FAKE_CALLS" ]] || fail "unattached script used Docker"
+for adapter in postgres redis; do
+  for padding in plain padded; do
+    if [[ "$padding" == padded ]]; then
+      printf ' \t# pod:attached:%s \t\n' "$adapter" >"$temp/db/crates/service/Cargo.toml"
+    else
+      printf '# pod:attached:%s\n' "$adapter" >"$temp/db/crates/service/Cargo.toml"
+    fi
+    if output=$(with_docker tcp://evil:2375 "$temp/db/.agi/verification/scripts/test-databases.sh"); then
+      fail "$padding $adapter accepted a remote Docker daemon"
+    fi
+    [[ "$output" == *"refusing to use Docker"* && "$output" != *evil* ]] || fail "wrong remote Docker error: $output"
+    [[ ! -s "$FAKE_LOG" ]] || fail "$adapter used remote Docker"
   done
 done
 

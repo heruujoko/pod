@@ -27,11 +27,12 @@ Run them from the repository root.
 | `cargo run -p pod-cli -- attach postgres` | add PostgreSQL; `attach redis` adds Redis, `attach --list` shows both |
 | `.agi/verification/scripts/stack.sh up -d --build --wait` | start the local stack; `stack.sh down -v` removes it |
 | `.agi/verification/scripts/run-local.sh` | run the service against the local stack |
+| `.agi/verification/scripts/test-databases.sh` | test attached databases in isolated containers |
 | `.agi/verification/scripts/verify-e2e.sh` | build the image and test it in containers |
 
 GitHub Actions runs two workflows on pull requests and on pushes to `master`. Test runs
-`scripts/check.sh`, the ignored attach compile tests, and `verify-e2e.sh`. Build compiles the workspace
-in release mode and builds the container image, without publishing it.
+`scripts/check.sh`, the ignored attach compile tests, `test-databases.sh`, and `verify-e2e.sh`. Build
+compiles the workspace in release mode and builds the container image, without publishing it.
 
 If cargo reports that a package `requires rustc 1.89` or newer, a Homebrew cargo is first on the `PATH`.
 Run `export PATH="$HOME/.cargo/bin:$PATH"`.

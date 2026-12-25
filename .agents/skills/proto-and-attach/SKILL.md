@@ -79,17 +79,14 @@ Attaching again changes nothing, and your edits stay.
 How each database affects startup and readiness is described in
 [repo-architecture](../repo-architecture/SKILL.md#health).
 
-After `attach postgres`, the test `both_modes_serve_and_stop_on_signals` is ignored by default, because
-it starts the real service, which needs a database. To run it, start the database and pass its URL:
+Run ignored service tests against the attached databases in isolated local containers:
 
 ```bash
-.agi/verification/scripts/stack.sh up -d --wait postgres
-DATABASE_URL=postgres://service:local-only@127.0.0.1:5432/service \
-  cargo test --locked -p service -- --ignored
-.agi/verification/scripts/stack.sh down -v
+.agi/verification/scripts/test-databases.sh
 ```
 
-If port 5432 is taken, set `POSTGRES_PORT` for the first command and use that port in the URL.
+Set `POSTGRES_PORT` or `REDIS_PORT` if the default port is taken. The script removes its containers
+and volumes on exit.
 
 ### In production
 

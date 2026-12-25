@@ -95,8 +95,9 @@ Next, [add your own RPC](.agents/skills/repo-architecture/SKILL.md#recipe-add-an
 ## Commands
 
 GitHub Actions runs two workflows on pull requests and pushes to `master`. Test runs the local checks,
-the ignored attach compile tests, and the container end-to-end check in parallel. Build compiles the
-workspace in release mode and builds the container image, without publishing it.
+the ignored attach compile tests, the tests against attached databases, and the container end-to-end
+check in parallel. Build compiles the workspace in release mode and builds the container image, without
+publishing it.
 
 | Command | Purpose |
 |---|---|
@@ -110,6 +111,7 @@ workspace in release mode and builds the container image, without publishing it.
 | `cargo run -p pod-cli -- smoke --help` | show how to call a gRPC method from the command line |
 | `.agi/verification/scripts/stack.sh <arguments>` | run `docker compose` on the local stack of this checkout |
 | `.agi/verification/scripts/run-local.sh` | run the service against the local stack |
+| `.agi/verification/scripts/test-databases.sh` | run ignored tests against attached databases |
 | `.agi/verification/scripts/verify-e2e.sh` | test the image in containers |
 | `docker build -t pod-service:local .` | build only the image |
 
