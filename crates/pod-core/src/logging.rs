@@ -1,3 +1,4 @@
+use crate::error::status_text;
 use std::error::Error;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{
@@ -5,6 +6,9 @@ use tracing_subscriber::{
     util::SubscriberInitExt,
     Layer,
 };
+
+/// The crates that a plain `debug` or `trace` applies to. Libraries log what peers send at these levels.
+const OWN_CRATES: [&str; 2] = ["service", "pod_core"];
 
 pub fn init() -> Result<(), Box<dyn Error + Send + Sync>> {
     let filter = request_filter(&env_or_default("LOG_LEVEL", "info")?)?;
@@ -56,14 +60,26 @@ where
 }
 
 pub fn log_error(error: &crate::AppError) {
-    let mut chain = Vec::new();
-    let mut cause = std::error::Error::source(error);
-    while let Some(e) = cause {
-        chain.push(e.to_string());
-        cause = e.source();
-    }
+    let chain = error_chain(error.source());
     // An unset upstream leaves out the field.
     tracing::error!(error = %error, upstream = error.upstream(), causes = ?chain, "request error");
+}
+
+/// The texts of an error and its causes, without what a peer sent: a gRPC status shows only its code, and an
+/// HTTP/2 error only its reason, because its text includes that of the peer when it closed the connection.
+pub fn error_chain(error: Option<&(dyn Error + 'static)>) -> Vec<String> {
+    std::iter::successors(error, |&error| error.source())
+        .map(|error| {
+            if let Some(status) = error.downcast_ref::<tonic::Status>() {
+                return status_text(status);
+            }
+            let http2 = error.downcast_ref::<h2::Error>();
+            match http2.and_then(h2::Error::reason) {
+                Some(reason) => format!("HTTP/2 error: {reason:?}"),
+                None => error.to_string(),
+            }
+        })
+        .collect()
 }
 
 /// Parse a comma-separated list of levels and `<module>=<level>` directives.
@@ -77,13 +93,30 @@ fn parse_filter(value: &str) -> Result<EnvFilter, String> {
     value
         .split(',')
         .all(has_level)
-        .then(|| EnvFilter::try_new(value).ok())
+        .then(|| EnvFilter::try_new(limit_libraries(value)).ok())
         .flatten()
         .ok_or_else(|| {
             format!(
                 "invalid LOG_LEVEL: {value:?} (use, for example, `info` or `info,service=debug`)"
             )
         })
+}
+
+/// Limit a plain `debug` or `trace` in a valid list to our own crates.
+fn limit_libraries(value: &str) -> String {
+    let level = |directive: &str| directive.parse::<LevelFilter>().ok();
+    let (plain, named): (Vec<_>, Vec<_>) = value.split(',').partition(|d| level(d).is_some());
+    // As in `EnvFilter`, the last one counts.
+    let level = plain.last().and_then(|d| level(d));
+    let Some(level) = level.filter(|level| *level > LevelFilter::INFO) else {
+        return value.into();
+    };
+    let own = OWN_CRATES.map(|name| format!("{name}={level}"));
+    // Later directives replace earlier ones for the same module.
+    let mut directives = vec!["info"];
+    directives.extend(own.iter().map(String::as_str));
+    directives.extend(named);
+    directives.join(",")
 }
 
 fn env_or_default(key: &str, default: &str) -> Result<String, std::env::VarError> {
@@ -157,6 +190,49 @@ mod tests {
             ("debug elsewhere", false),
         ] {
             assert_eq!(logs.contains(message), logged, "{message}: {logs}");
+        }
+    }
+
+    #[test]
+    fn plain_debug_and_trace_do_not_apply_to_libraries() {
+        for (value, expected) in [
+            ("off", ""),
+            ("error", ""),
+            ("info", "library info"),
+            ("DEBUG", "service debug, pod_core debug, library info"),
+            (
+                "trace",
+                "service trace, service debug, pod_core debug, library info",
+            ),
+            // The last plain level counts, and a named module keeps its level.
+            ("trace,info", "library info"),
+            ("service=info,debug", "pod_core debug, library info"),
+            ("service=debug", "service debug"),
+            ("info,h2=debug", "library info, h2 debug"),
+            (
+                "h2=debug,debug",
+                "service debug, pod_core debug, library info, h2 debug",
+            ),
+        ] {
+            let capture = Capture::default();
+            let writer = capture.clone();
+            let layer = tracing_subscriber::fmt::layer()
+                .without_time()
+                .with_level(false)
+                .with_target(false)
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .with_filter(parse_filter(value).unwrap());
+            tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+                tracing::trace!(target: "service::service", "service trace");
+                tracing::debug!(target: "service::service", "service debug");
+                tracing::debug!(target: "pod_core::layer", "pod_core debug");
+                tracing::info!(target: "library", "library info");
+                tracing::debug!(target: "library", "library debug");
+                tracing::debug!(target: "h2::codec", "h2 debug");
+            });
+            let logs = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+            assert_eq!(logs.trim_end().replace('\n', ", "), expected, "{value}");
         }
     }
 

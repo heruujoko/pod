@@ -182,6 +182,9 @@ logs:
 | `LOG_LEVEL` | `info` | `off`, `error`, `warn`, `info`, `debug`, `trace`; or with levels for single modules, such as `info,service=debug` |
 | `LOG_FORMAT` | `json` | `json`, `pretty` |
 
+A plain `debug` or `trace` applies only to the crates `service` and `pod_core`: libraries stay at `info`,
+because they log what peers send, which may contain secrets, unless you name them, as in `info,h2=debug`.
+
 Before you deploy, read about [caller identity](AGENTS.md#caller-identity),
 [health and startup](.agents/skills/repo-architecture/SKILL.md#health),
 [encrypted database connections](.agents/skills/proto-and-attach/SKILL.md#in-production), and

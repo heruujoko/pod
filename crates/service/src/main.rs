@@ -49,7 +49,8 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            tracing::error!(error = format!("{error:#}"), "exiting");
+            let error = pod_core::logging::error_chain(Some(error.as_ref())).join(": ");
+            tracing::error!(error, "exiting");
             ExitCode::FAILURE
         }
     }

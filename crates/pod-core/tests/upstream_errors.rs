@@ -202,6 +202,13 @@ fn grpc_errors_are_generic() {
     }
 }
 
+#[test]
+fn a_status_as_a_cause_is_generic() {
+    let error = AppError::internal(status(Code::NotFound));
+    let logs = assert_generic(error, ErrorKind::Internal, "internal server error");
+    assert!(logs.contains("upstream gRPC status NotFound"), "{logs}");
+}
+
 #[tokio::test]
 async fn a_late_cancellation_is_generic() {
     let config = ClientConfig {
