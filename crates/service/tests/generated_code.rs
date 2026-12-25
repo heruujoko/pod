@@ -328,18 +328,11 @@ async fn inspect(meta: RequestMeta) -> Result<InspectResponse> {
     if let Some(error) = error_named(scenario) {
         return Err(error);
     }
-    let actor = meta.actor.unwrap();
+    assert!(meta.actor.is_none());
     Ok(InspectResponse {
         request_id: meta.request_id,
         trace_id: meta.trace_id,
-        caller_service: format!(
-            "{} {} {} {} {}",
-            meta.caller_service.unwrap(),
-            actor.user_id,
-            actor.tenant_id.unwrap(),
-            actor.roles.join("+"),
-            meta.baggage["env"],
-        ),
+        caller_service: format!("{} {}", meta.caller_service.unwrap(), meta.baggage["env"],),
     })
 }
 
@@ -435,7 +428,7 @@ async fn clients_deliver_all_metadata_to_the_upstream() {
             .unwrap();
         assert_eq!(response.request_id, "r-7");
         assert_eq!(response.trace_id, "0123456789abcdef0123456789abcdef");
-        assert_eq!(response.caller_service, "echo u1 t1 admin+dev local");
+        assert_eq!(response.caller_service, "echo local");
     }
 }
 
@@ -558,4 +551,82 @@ async fn clients_reject_invalid_endpoints() {
 fn checked_in_code_matches_the_contracts() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     pod_cli::proto::check(&root).unwrap();
+}
+
+// RequestLayer runs outside this middleware, so it can enrich its RequestMeta before the bridge.
+#[tokio::test]
+async fn bridges_use_identity_from_internal_middleware_not_headers() {
+    use pod_core::Actor;
+    use tower::util::MapRequestLayer;
+
+    struct IdentityEcho;
+    #[async_trait::async_trait]
+    impl EchoServiceController for IdentityEcho {
+        async fn echo(&self, meta: RequestMeta, _: EchoRequest) -> Result<EchoResponse> {
+            Ok(EchoResponse {
+                message: meta.actor.map_or_else(|| "none".into(), |a| a.user_id),
+                ..Default::default()
+            })
+        }
+    }
+    fn identity(mut request: axum::extract::Request) -> axum::extract::Request {
+        let meta = request.extensions_mut().get_mut::<RequestMeta>().unwrap();
+        meta.actor = Some(Actor {
+            user_id: "authenticated".into(),
+            tenant_id: None,
+            roles: vec![],
+        });
+        request
+    }
+    for with_identity in [false, true] {
+        let mut app = EchoServiceHttpRouter::router(Arc::new(IdentityEcho));
+        if with_identity {
+            app = app.layer(MapRequestLayer::new(identity));
+        }
+        let endpoint = serve(app.layer(RequestLayer::new(TransportKind::Http, "echo"))).await;
+        let body: Value = Client::new()
+            .get(endpoint + "/v1/echo/hi")
+            .header("x-actor-id", "forged")
+            .header("x-tenant-id", "forged")
+            .header("x-actor-roles", "forged")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let expected = if with_identity {
+            "authenticated"
+        } else {
+            "none"
+        };
+        assert_eq!(body["message"], expected);
+
+        let (listener, endpoint) = listen().await;
+        let mut routes = tonic::service::Routes::new(
+            EchoServiceGrpcServer::new(Arc::new(IdentityEcho)).into_service(),
+        )
+        .into_axum_router();
+        if with_identity {
+            routes = routes.layer(MapRequestLayer::new(identity));
+        }
+        tokio::spawn(
+            tonic::transport::Server::builder()
+                .layer(RequestLayer::new(TransportKind::Grpc, "echo"))
+                .add_routes(tonic::service::Routes::from(routes))
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        let mut client =
+            EchoServiceClient::new(Channel::from_shared(endpoint).unwrap().connect_lazy());
+        let mut request = tonic::Request::new(EchoRequest::default());
+        for key in ["x-actor-id", "x-tenant-id", "x-actor-roles"] {
+            request
+                .metadata_mut()
+                .insert(key, "forged".parse().unwrap());
+        }
+        assert_eq!(
+            client.echo(request).await.unwrap().into_inner().message,
+            expected
+        );
+    }
 }

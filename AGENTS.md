@@ -88,10 +88,11 @@ Read the matching one before you start; they contain complete recipes.
 - [local-e2e-verification](.agents/skills/local-e2e-verification/SKILL.md): running, calling, and
   debugging the service locally.
 
-## Trusted headers
+## Caller identity
 
-The service believes the headers `x-actor-id`, `x-actor-roles`, and `x-tenant-id`, and the gRPC metadata
-of the same names. It does not authenticate anyone. A gateway in front of it must remove these headers
-from outside requests and set them itself after authentication; otherwise any caller can act as any
-user. Without `x-actor-id`, `RequestMeta::actor` is `None` and the other two are ignored.
-`x-caller-service` is not proof of identity either.
+The service authenticates nobody and ignores `x-actor-id`, `x-actor-roles`, and `x-tenant-id`
+headers and gRPC metadata. `RequestMeta::actor` is `None` until your own code sets it. To add an
+identity, authenticate in middleware that runs inside `RequestLayer` and set the actor on the
+`RequestMeta` in the request extensions. Generated clients then forward it to upstreams as those
+headers; other services made from this template ignore them too. `x-caller-service` is not proof
+of identity.

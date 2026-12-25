@@ -107,7 +107,7 @@ logs:
 | `LOG_LEVEL` | `info` | `off`, `error`, `warn`, `info`, `debug`, `trace`; or with levels for single modules, such as `info,service=debug` |
 | `LOG_FORMAT` | `json` | `json`, `pretty` |
 
-Before you deploy, read about [trusted headers](AGENTS.md#trusted-headers),
+Before you deploy, read about [caller identity](AGENTS.md#caller-identity),
 [health and startup](.agents/skills/repo-architecture/SKILL.md#health),
 [encrypted database connections](.agents/skills/proto-and-attach/SKILL.md#in-production), and
 [migrations](.agents/skills/proto-and-attach/SKILL.md#migrations).

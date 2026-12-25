@@ -27,7 +27,8 @@ Paths are below `crates/service/src/`.
 4. `service/` applies the business rules. It reaches other systems only through traits, called
    ports, that are declared in `domain/`.
 5. `externals/` and `persistence/` implement the ports. Pass `&RequestMeta` to every external call:
-   the generated clients forward the request ID, trace, actor, and baggage from it.
+   the generated clients forward the request ID, trace, baggage, and any actor your code sets.
+   See [caller identity](../../../AGENTS.md#caller-identity).
 
 `lib.rs` connects the parts: `app` creates the real dependencies, and `app_with` builds the service
 from whatever it is given, so that tests can pass fakes.

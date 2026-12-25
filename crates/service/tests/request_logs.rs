@@ -164,6 +164,7 @@ async fn handlers_log_route_template_and_causes() {
         .get(format!("http://{http_address}/v1/echo/private-value"))
         .header("x-request-id", "http-1")
         .header("authorization", "Bearer private-value")
+        .header("x-actor-id", "forged-actor-value")
         .send()
         .await
         .unwrap();
@@ -200,6 +201,8 @@ async fn handlers_log_route_template_and_causes() {
         assert!(line.contains(operation), "{line}");
     }
     assert!(!logs.contains("private-value"), "{logs}");
+    assert!(!logs.contains("forged-actor-value"), "{logs}");
+    assert!(!logs.contains("actor_id"), "{logs}");
 }
 
 #[async_trait::async_trait]
