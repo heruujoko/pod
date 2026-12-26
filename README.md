@@ -68,18 +68,24 @@ has uncommitted changes, or if a marked place is missing.
 
 A service made from the template has no common history with it, so merging does not work. Template
 versions are tags such as `v0.1.0`; the version in `crates/pod-core/Cargo.toml` records the version
-the service started from. Fetch template tags under a separate prefix and apply the desired changes:
+the service started from. Commit your work, fetch the template tags under a separate prefix, and apply the
+changes between two versions. Take all of them: `crates/service` must match the API of `pod-core`.
 
 ```bash
 git fetch --no-tags https://github.com/heruujoko/pod.git 'refs/tags/*:refs/template/*'
-git diff refs/template/v0.1.0 refs/template/v0.2.0 -- Cargo.toml crates/pod-core crates/pod-cli |
-  git apply --3way
+git diff refs/template/v0.1.0 refs/template/v0.2.0 | git apply --3way
+cargo run -p pod-cli -- proto gen
 cargo check --workspace
 scripts/check.sh
 ```
 
-Replace the example versions with yours. Resolve any conflicts before `cargo check`, which also updates
-`Cargo.lock`, and commit everything together.
+Replace the example versions with yours. Resolve any conflicts before `proto gen`, and keep the name of
+your service. If `Cargo.lock` has conflicts, run `git checkout --theirs Cargo.lock`; cargo then adds the
+crates that only your service uses. This undoes your own updates of dependencies, so compare the versions
+with `git diff HEAD -- Cargo.lock`, and repeat those updates with `cargo update`. Commit everything together.
+
+If `git apply` reports that a file `does not exist in index`, it has changed nothing. For a file that you
+deleted, add `-- . ':!<path>'` to `git diff`, with one `':!<path>'` for each, and repeat the command.
 
 ## Run and verify it
 
