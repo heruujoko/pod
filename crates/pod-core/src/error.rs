@@ -31,7 +31,7 @@ impl fmt::Debug for AppError {
             .field("kind", &self.kind)
             .field("message", &self.message)
             .field("details", &"[redacted]")
-            .field("source", &self.source)
+            .field("causes", &crate::logging::error_chain(self.source()))
             .field("upstream", &self.upstream)
             .finish()
     }
@@ -233,14 +233,19 @@ impl From<tonic::Status> for AppError {
     }
 }
 
-/// The status of a failed call as the cause of an error. Shows only the code, because the message,
-/// details, and metadata come from the upstream and may contain secrets. A transport error of our own
-/// remains visible as the source.
+/// Describe a status by its code only, because the message, details, and metadata come from the upstream
+/// and may contain secrets.
+pub(crate) fn status_text(status: &tonic::Status) -> String {
+    format!("upstream gRPC status {:?}", status.code())
+}
+
+/// The status of a failed call as the cause of an error, shown as [`status_text`]. A transport error of our
+/// own remains visible as the source.
 pub(crate) struct UpstreamStatus(pub(crate) tonic::Status);
 
 impl fmt::Display for UpstreamStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "upstream gRPC status {:?}", self.0.code())
+        f.write_str(&status_text(&self.0))
     }
 }
 impl fmt::Debug for UpstreamStatus {
