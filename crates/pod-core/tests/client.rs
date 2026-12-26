@@ -84,3 +84,30 @@ async fn http_response_bodies_are_limited() {
         }
     }
 }
+
+#[tokio::test]
+async fn an_https_endpoint_requires_tls() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("https://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut start = [0; 2];
+        stream.read_exact(&mut start).unwrap();
+        stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+        // Closing with unread data could reset the connection before the client reads the answer.
+        let _ = stream.read_to_end(&mut Vec::new());
+        start
+    });
+    let client = HttpClient::new(&ClientConfig {
+        endpoint,
+        timeout: Duration::from_secs(10),
+        service_name: "test".into(),
+    })
+    .unwrap();
+    let meta = RequestMeta::from_headers(&http::HeaderMap::new(), TransportKind::Http);
+    let call = client.request(&meta, Method::GET, "/").send::<String>();
+    let error = call.await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::UpstreamUnavailable);
+    // The record type and major version of a TLS handshake.
+    assert_eq!(server.join().unwrap(), [22, 3]);
+}
