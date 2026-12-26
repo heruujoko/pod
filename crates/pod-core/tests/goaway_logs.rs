@@ -113,7 +113,7 @@ async fn debug_of_an_error_hides_the_text_of_goaway() {
 #[test]
 fn the_text_of_goaway_is_not_logged() {
     if std::env::var_os(CHILD).is_some() {
-        logging::init().unwrap();
+        logging::init("test").unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         return runtime.block_on(call_upstreams());
     }

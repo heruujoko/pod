@@ -54,7 +54,7 @@ async fn serve_http() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let app = CatalogServiceHttpRouter::router(Arc::new(Loopback))
-        .layer(RequestLayer::new(TransportKind::Http, "catalog"));
+        .layer(RequestLayer::new(TransportKind::Http));
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     endpoint
 }
@@ -64,7 +64,7 @@ async fn serve_grpc() -> String {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(
         tonic::transport::Server::builder()
-            .layer(RequestLayer::new(TransportKind::Grpc, "inventory"))
+            .layer(RequestLayer::new(TransportKind::Grpc))
             .add_service(inventory::inventory_service_server::InventoryServiceServer::new(Loopback))
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );

@@ -116,7 +116,7 @@ where
     Fut: Future<Output = pod_core::Result<ProbeReply>> + Send + 'static,
 {
     let handler: Handler = Arc::new(move |meta, probe| Box::pin(handler(meta, probe)));
-    App::builder("test")
+    App::builder()
         .http(
             Router::new()
                 .route("/probe", post(http))

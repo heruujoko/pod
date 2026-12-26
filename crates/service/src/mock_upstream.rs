@@ -16,8 +16,8 @@ use pod_core::{
     RequestMeta,
 };
 
-pub fn app(service_name: &str) -> App {
-    App::builder(service_name)
+pub fn app() -> App {
+    App::builder()
         .http(Router::new().route("/v1/upstream/inspect", post(inspect_http)))
         .grpc(UpstreamServiceServer::new(MockUpstream))
         .build()

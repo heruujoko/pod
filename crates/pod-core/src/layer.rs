@@ -25,14 +25,12 @@ pub fn record_http_operation(operation: &'static str) {
 #[derive(Clone)]
 pub struct RequestLayer {
     transport: TransportKind,
-    service: String,
     grpc_methods: Arc<HashSet<String>>,
 }
 impl RequestLayer {
-    pub fn new(transport: TransportKind, service: impl Into<String>) -> Self {
+    pub fn new(transport: TransportKind) -> Self {
         Self {
             transport,
-            service: service.into(),
             grpc_methods: Arc::default(),
         }
     }
@@ -80,7 +78,7 @@ where
         } else {
             request.method().to_string()
         };
-        let span = tracing::info_span!("request", service = %self.layer.service, transport = ?self.layer.transport, request_id = %meta.request_id, trace_id = %meta.trace_id, caller_service = meta.caller_service.as_deref().unwrap_or(""), actor_id = tracing::field::Empty, operation = %operation);
+        let span = tracing::info_span!("request", transport = ?self.layer.transport, request_id = %meta.request_id, trace_id = %meta.trace_id, caller_service = meta.caller_service.as_deref().unwrap_or(""), actor_id = tracing::field::Empty, operation = %operation);
         request.extensions_mut().insert(meta.clone());
         let started = Instant::now();
         let future = {

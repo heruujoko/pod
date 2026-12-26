@@ -39,7 +39,7 @@ async fn invalid_input_never_reaches_logs() {
             .finish(),
     );
     let app = EchoServiceHttpRouter::router(Arc::new(Failing))
-        .layer(RequestLayer::new(TransportKind::Http, "echo"));
+        .layer(RequestLayer::new(TransportKind::Http));
     for (method, uri, body) in [
         (
             "POST",
@@ -85,7 +85,7 @@ async fn handlers_log_route_template_and_causes() {
     let http = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http_address = http.local_addr().unwrap();
     let app = EchoServiceHttpRouter::router(Arc::new(Failing))
-        .layer(RequestLayer::new(TransportKind::Http, "echo"));
+        .layer(RequestLayer::new(TransportKind::Http));
     tokio::spawn(async move { axum::serve(http, app).await.unwrap() });
     reqwest::Client::new()
         .get(format!("http://{http_address}/v1/echo/private-value"))
@@ -102,7 +102,7 @@ async fn handlers_log_route_template_and_causes() {
     let grpc_address = grpc.local_addr().unwrap();
     tokio::spawn(
         tonic::transport::Server::builder()
-            .layer(RequestLayer::new(TransportKind::Grpc, "echo"))
+            .layer(RequestLayer::new(TransportKind::Grpc))
             .add_service(EchoServiceGrpcServer::new(Arc::new(Failing)).into_service())
             .serve_with_incoming(TcpListenerStream::new(grpc)),
     );
@@ -252,7 +252,7 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
             }})),
         )
     };
-    let upstream = App::builder("fake-upstream")
+    let upstream = App::builder()
         .http(
             Router::new()
                 .route("/v1/upstream/inspect", post(http_handler))
@@ -282,7 +282,7 @@ async fn upstream_errors_hide_upstream_text_for_all_transport_pairs() {
             timeout: Duration::from_secs(5),
         };
         let adapter = UpstreamAdapter::new("echo", &config).unwrap();
-        let app = service::add_echo(App::builder("echo"), Arc::new(adapter)).build();
+        let app = service::add_echo(App::builder(), Arc::new(adapter)).build();
         let listeners = Listeners::bind(
             "127.0.0.1:0".parse().unwrap(),
             "127.0.0.1:0".parse().unwrap(),

@@ -120,8 +120,7 @@ async fn serve(app: axum::Router) -> String {
 
 async fn echo_http() -> String {
     serve(
-        EchoServiceHttpRouter::router(Arc::new(Echo))
-            .layer(RequestLayer::new(TransportKind::Http, "echo")),
+        EchoServiceHttpRouter::router(Arc::new(Echo)).layer(RequestLayer::new(TransportKind::Http)),
     )
     .await
 }
@@ -130,7 +129,7 @@ async fn echo_grpc() -> EchoServiceClient<Channel> {
     let (listener, endpoint) = listen().await;
     tokio::spawn(
         tonic::transport::Server::builder()
-            .layer(RequestLayer::new(TransportKind::Grpc, "echo"))
+            .layer(RequestLayer::new(TransportKind::Grpc))
             .add_service(EchoServiceGrpcServer::new(Arc::new(Echo)).into_service())
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
@@ -247,8 +246,8 @@ async fn every_error_family_maps_to_http_and_grpc() {
 async fn http_rejections_use_the_error_envelope() {
     // Called without a connection. Over one, the server may reset it after rejecting a large body
     // that is still being sent, and the client would then sometimes not see the response.
-    let app = EchoServiceHttpRouter::router(Arc::new(Echo))
-        .layer(RequestLayer::new(TransportKind::Http, "echo"));
+    let app =
+        EchoServiceHttpRouter::router(Arc::new(Echo)).layer(RequestLayer::new(TransportKind::Http));
     let endpoint = "http://echo";
     let client = Client::new();
     let post = || client.post(format!("{endpoint}/v1/echo"));
@@ -372,13 +371,13 @@ async fn upstream_clients() -> [UpstreamServiceTransportClient; 2] {
     let http = serve(
         axum::Router::new()
             .route("/v1/upstream/inspect", axum::routing::post(inspect_http))
-            .layer(RequestLayer::new(TransportKind::Http, "upstream")),
+            .layer(RequestLayer::new(TransportKind::Http)),
     )
     .await;
     let (listener, grpc) = listen().await;
     tokio::spawn(
         tonic::transport::Server::builder()
-            .layer(RequestLayer::new(TransportKind::Grpc, "upstream"))
+            .layer(RequestLayer::new(TransportKind::Grpc))
             .add_service(upstream_service_server::UpstreamServiceServer::new(
                 Upstream,
             ))
@@ -583,7 +582,7 @@ async fn bridges_use_identity_from_internal_middleware_not_headers() {
         if with_identity {
             app = app.layer(MapRequestLayer::new(identity));
         }
-        let endpoint = serve(app.layer(RequestLayer::new(TransportKind::Http, "echo"))).await;
+        let endpoint = serve(app.layer(RequestLayer::new(TransportKind::Http))).await;
         let body: Value = Client::new()
             .get(endpoint + "/v1/echo/hi")
             .header("x-actor-id", "forged")
@@ -612,7 +611,7 @@ async fn bridges_use_identity_from_internal_middleware_not_headers() {
         }
         tokio::spawn(
             tonic::transport::Server::builder()
-                .layer(RequestLayer::new(TransportKind::Grpc, "echo"))
+                .layer(RequestLayer::new(TransportKind::Grpc))
                 .add_routes(tonic::service::Routes::from(routes))
                 .serve_with_incoming(TcpListenerStream::new(listener)),
         );

@@ -2,7 +2,7 @@
 fn panic_outside_a_request_is_visible_and_fails() {
     const CHILD: &str = "POD_PANIC_LOGGING_CHILD";
     if std::env::var_os(CHILD).is_some() {
-        pod_core::logging::init().unwrap();
+        pod_core::logging::init("named").unwrap();
         panic!("SENTINEL-startup-secret");
     }
     for level in ["info", "off", "service=debug"] {
@@ -31,6 +31,7 @@ fn panic_outside_a_request_is_visible_and_fails() {
         if level == "info" {
             assert!(logs.contains("\"message\":\"panic\""), "{logs}");
             assert!(logs.contains("\"line\":"), "{logs}");
+            assert!(logs.contains("\"service\":\"named\""), "{logs}");
         } else {
             assert!(logs.contains("panic at "), "{level}: {logs}");
         }

@@ -23,7 +23,7 @@ async fn recorded_upstream() -> (Running, Arc<Mutex<Vec<HeaderMap>>>) {
         sink.lock().unwrap().push(request.headers().clone());
         request
     });
-    let mut app = mock_upstream::app("mock-upstream");
+    let mut app = mock_upstream::app();
     app.http = app.http.layer(record.clone());
     app.grpc = Routes::from(app.grpc.into_axum_router().layer(record));
     (Running::start(app).await, received)

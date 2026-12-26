@@ -68,7 +68,7 @@ async fn serve() -> String {
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(
         tonic::transport::Server::builder()
-            .layer(RequestLayer::new(TransportKind::Grpc, "inventory"))
+            .layer(RequestLayer::new(TransportKind::Grpc))
             .add_service(InventoryServiceServer::new(Inventory))
             .serve_with_incoming(TcpListenerStream::new(listener)),
     );
