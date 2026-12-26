@@ -171,7 +171,7 @@ async fn requests_and_calls_are_exported_without_their_values() {
         "grpc.health.v1.Health/Check",
         "grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
     ];
-    let layer = RequestLayer::new(TransportKind::Grpc, "test");
+    let layer = RequestLayer::new(TransportKind::Grpc);
     let layer = layer.with_grpc_methods(paths.map(String::from).into());
     let ok = layer.layer(service_fn(|_| async {
         Ok::<_, Infallible>(tonic::Status::ok("").into_http::<tonic::body::Body>())

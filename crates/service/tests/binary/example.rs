@@ -1,4 +1,4 @@
-use super::runtime::{command, fails_to_start, Process};
+use super::runtime::{command, fails_to_start, lines_of, Process};
 use serde_json::{json, Value};
 
 async fn start_mock() -> Process {
@@ -6,6 +6,15 @@ async fn start_mock() -> Process {
     let mut command = command(&[("SERVICE_NAME", "mock")]);
     command.args(["--mode", "mock-upstream"]);
     Process::start(command).await
+}
+
+/// The number of completed requests with the ID `r-1` in the logs of this service.
+fn completed(service: &str, logs: &str) -> usize {
+    let lines = lines_of(service, logs).into_iter();
+    let completed = lines.filter(|line| line["fields"]["message"] == "request completed");
+    completed
+        .filter(|line| line["span"]["request_id"] == "r-1")
+        .count()
 }
 
 #[tokio::test]
@@ -58,10 +67,11 @@ service_test! { both_modes_serve_and_stop_on_signals {
         service.signal(signal).await;
         let (status, logs) = service.finish().await;
         assert!(status.success(), "{status}: {logs}");
-        assert!(logs.contains(r#""request_id":"r-1""#), "{logs}");
+        assert_eq!(completed("echo", &logs), 1, "{logs}");
     }
     mock.signal("-TERM").await;
     let (status, logs) = mock.finish().await;
     assert!(status.success(), "{status}: {logs}");
-    assert!(logs.contains(r#""request_id":"r-1""#), "{logs}");
+    // The same request ID, under the name of the other service, from both transports.
+    assert_eq!(completed("mock", &logs), 2, "{logs}");
 }}

@@ -79,16 +79,7 @@ impl ServerConfig {
     }
 
     fn read(reader: &mut Reader) -> Option<Self> {
-        let service_name = reader.read(
-            "SERVICE_NAME",
-            Some(DEFAULT_SERVICE_NAME),
-            "non-empty printable ASCII without spaces",
-            // It is sent as a header value.
-            |value| {
-                let valid = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_graphic());
-                valid.then(|| value.to_owned())
-            },
-        );
+        let service_name = read_service_name(reader);
         let address = "an IP address and port, such as 127.0.0.1:8080";
         let parse = |value: &str| value.parse().ok();
         let http_addr = reader.read("HTTP_ADDR", Some("0.0.0.0:8080"), address, parse);
@@ -123,6 +114,25 @@ impl ServerConfig {
             grpc_addr: grpc_addr?,
         })
     }
+}
+
+/// The name for logging, which starts before the other settings are read. If it is invalid, this is the
+/// default, and `ServerConfig` reports the problem.
+pub fn service_name(lookup: impl Fn(&str) -> Option<OsString>) -> String {
+    read_service_name(&mut Reader::new(&lookup)).unwrap_or_else(|| DEFAULT_SERVICE_NAME.into())
+}
+
+fn read_service_name(reader: &mut Reader) -> Option<String> {
+    reader.read(
+        "SERVICE_NAME",
+        Some(DEFAULT_SERVICE_NAME),
+        "non-empty printable ASCII without spaces",
+        // It is sent as a header value.
+        |value| {
+            let valid = !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_graphic());
+            valid.then(|| value.to_owned())
+        },
+    )
 }
 
 impl ExternalConfig {
@@ -355,6 +365,18 @@ mod tests {
         assert_eq!(external.transport, TransportKind::Http);
         assert_eq!(external.endpoint, "https://user:pw@host/base");
         assert_eq!(external.timeout, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn the_name_for_logging_is_valid_or_the_default() {
+        for (value, name) in [
+            (None, DEFAULT_SERVICE_NAME),
+            (Some("billing"), "billing"),
+            (Some(""), DEFAULT_SERVICE_NAME),
+            (Some("two words"), DEFAULT_SERVICE_NAME),
+        ] {
+            assert_eq!(service_name(|_| value.map(OsString::from)), name);
+        }
     }
 
     #[test]

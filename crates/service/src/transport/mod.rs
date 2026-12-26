@@ -59,9 +59,8 @@ impl App {
         );
     }
 
-    pub fn builder(service_name: &str) -> AppBuilder {
+    pub fn builder() -> AppBuilder {
         AppBuilder {
-            service_name: service_name.into(),
             http: Router::new(),
             grpc: Routes::default(),
             grpc_services: Vec::new(),
@@ -71,7 +70,6 @@ impl App {
 }
 
 pub struct AppBuilder {
-    service_name: String,
     http: Router,
     grpc: Routes,
     grpc_services: Vec<&'static str>,
@@ -113,7 +111,6 @@ impl AppBuilder {
         let shutdown = CancellationToken::new();
         let not_ready = CancellationToken::new();
         let readiness = Readiness::new(self.checks, shutdown.clone(), not_ready.clone());
-        let layer = |transport| RequestLayer::new(transport, self.service_name.clone());
         let request_timeout = Arc::new(AtomicU64::new(30_000));
 
         let (grpc_health, health_service) = health_reporter();
@@ -141,14 +138,15 @@ impl AppBuilder {
                     TransportKind::Http,
                     request_timeout.clone(),
                 ))
-                .layer(layer(TransportKind::Http)),
+                .layer(RequestLayer::new(TransportKind::Http)),
             grpc: Routes::from(grpc),
             shutdown,
             not_ready,
             health_interval: HEALTH_INTERVAL,
             readiness,
             grpc_health,
-            grpc_layer: layer(TransportKind::Grpc).with_grpc_methods(grpc_methods(&served)),
+            grpc_layer: RequestLayer::new(TransportKind::Grpc)
+                .with_grpc_methods(grpc_methods(&served)),
             grpc_services: self.grpc_services,
             request_timeout,
         }

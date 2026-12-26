@@ -19,7 +19,7 @@ use support::Running;
 async fn spans_name_the_methods_over_every_transport_pair() {
     let collector = Collector::start().await;
     let exporter = telemetry::init(&collector.endpoint, "echo").unwrap();
-    let upstream = Running::start(mock_upstream::app("mock-upstream")).await;
+    let upstream = Running::start(mock_upstream::app()).await;
     for (transport, endpoint) in [
         (TransportKind::Http, &upstream.http),
         (TransportKind::Grpc, &upstream.grpc),
@@ -30,7 +30,7 @@ async fn spans_name_the_methods_over_every_transport_pair() {
             timeout: Duration::from_secs(5),
         };
         let adapter = Arc::new(UpstreamAdapter::new("echo", &config).unwrap());
-        let server = Running::start(service::add_echo(App::builder("echo"), adapter).build()).await;
+        let server = Running::start(service::add_echo(App::builder(), adapter).build()).await;
         let url = format!("{}/v1/echo/SENTINEL?forwardUpstream=true", server.http);
         assert_eq!(reqwest::get(url).await.unwrap().status(), 200);
         let request = EchoRequest {

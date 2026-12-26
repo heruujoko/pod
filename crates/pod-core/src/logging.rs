@@ -1,8 +1,14 @@
 use crate::error::status_text;
-use std::error::Error;
+use std::{error::Error, fmt};
+use tracing::{Event, Subscriber};
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{
     filter::{filter_fn, EnvFilter, FilterExt, LevelFilter},
+    fmt::{
+        format::{Format, Json, Pretty, Writer},
+        FmtContext, FormatEvent, FormatFields,
+    },
+    registry::LookupSpan,
     util::SubscriberInitExt,
     Layer,
 };
@@ -10,17 +16,25 @@ use tracing_subscriber::{
 /// The crates that a plain `debug` or `trace` applies to. Libraries log what peers send at these levels.
 const OWN_CRATES: [&str; 2] = ["service", "pod_core"];
 
-pub fn init() -> Result<(), Box<dyn Error + Send + Sync>> {
+/// Start logging. Every line names `service`.
+pub fn init(service: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
     let filter = request_filter(&env_or_default("LOG_LEVEL", "info")?)?;
     let format = env_or_default("LOG_FORMAT", "json")?;
+    let service = service.to_owned();
     match format.as_str() {
         "json" => tracing_subscriber::registry()
-            .with(tracing_subscriber::fmt::layer().json().with_filter(filter))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .json()
+                    .map_event_format(|format| Named { service, format })
+                    .with_filter(filter),
+            )
             .try_init()?,
         "pretty" => tracing_subscriber::registry()
             .with(
                 tracing_subscriber::fmt::layer()
                     .pretty()
+                    .map_event_format(|format| Named { service, format })
                     .with_filter(filter),
             )
             .try_init()?,
@@ -28,6 +42,48 @@ pub fn init() -> Result<(), Box<dyn Error + Send + Sync>> {
     }
     install_panic_hook();
     Ok(())
+}
+
+/// Adds the name of the service to each event, also outside of spans and on every thread.
+struct Named<F> {
+    service: String,
+    format: F,
+}
+
+impl<S, N> FormatEvent<S, N> for Named<Format<Json>>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &Event<'_>,
+    ) -> fmt::Result {
+        let mut line = String::new();
+        self.format
+            .format_event(ctx, Writer::new(&mut line), event)?;
+        let fields = line.strip_prefix('{').ok_or(fmt::Error)?;
+        let service = serde_json::to_string(&self.service).map_err(|_| fmt::Error)?;
+        write!(writer, "{{\"service\":{service},{fields}")
+    }
+}
+
+impl<S, N> FormatEvent<S, N> for Named<Format<Pretty>>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &Event<'_>,
+    ) -> fmt::Result {
+        writer.write_str(&self.service)?;
+        self.format.format_event(ctx, writer, event)
+    }
 }
 
 /// Log panic locations without exposing panic payloads.

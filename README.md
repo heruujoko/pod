@@ -185,6 +185,9 @@ logs:
 A plain `debug` or `trace` applies only to the crates `service` and `pod_core`: libraries stay at `info`,
 because they log what peers send, which may contain secrets, unless you name them, as in `info,h2=debug`.
 
+Each log line has `service`, the `SERVICE_NAME`, and the lines of a request have its `request_id`, which
+upstreams receive. Together, they let you follow a request across services in one log store.
+
 Before you deploy, read about [caller identity](AGENTS.md#caller-identity),
 [health and startup](.agents/skills/repo-architecture/SKILL.md#health),
 [encrypted database connections](.agents/skills/proto-and-attach/SKILL.md#in-production), and

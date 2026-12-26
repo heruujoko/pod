@@ -30,6 +30,7 @@ use service::echo::EchoService;
 /// Build the service with its real dependencies. Must be called within a Tokio runtime. Asynchronous
 /// because an attached database is connected to, and may be migrated, here.
 pub async fn app(config: &Config) -> anyhow::Result<App> {
+    #[allow(unused_variables)] // Only the clients of upstreams need it.
     let service_name = &config.server.service_name;
     // pod:attach:connect
     // Only add checks for dependencies without which no request can be served. An upstream is not
@@ -37,7 +38,7 @@ pub async fn app(config: &Config) -> anyhow::Result<App> {
     let checks: Vec<Arc<dyn HealthCheck>> = vec![
         // pod:attach:checks
     ];
-    let app = App::builder(service_name).health_checks(checks);
+    let app = App::builder().health_checks(checks);
     // pod:example:start
     let upstream = UpstreamAdapter::new(service_name, &config.upstream)?;
     let app = add_echo(app, Arc::new(upstream));

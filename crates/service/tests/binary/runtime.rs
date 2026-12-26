@@ -1,6 +1,7 @@
 use super::{collector::Collector, service_env, BINARY};
 use serde_json::Value;
 use std::{
+    path::Path,
     process::{ExitStatus, Stdio},
     time::{Duration, Instant},
 };
@@ -38,9 +39,23 @@ pub async fn fails_to_start(mut command: Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// Check that each line names this service once, at the top level, and return the lines.
+pub fn lines_of(service: &str, logs: &str) -> Vec<Value> {
+    logs.lines()
+        .map(|text| {
+            let line: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(line["service"], service, "{text}");
+            assert_eq!(text.matches(r#""service":"#).count(), 1, "{text}");
+            line
+        })
+        .collect()
+}
+
 pub struct Process {
     child: Child,
     logs: Lines<BufReader<ChildStdout>>,
+    /// The log lines that were already read.
+    seen: String,
     /// The fields of the log line that reports the addresses.
     listening: Value,
 }
@@ -57,6 +72,7 @@ impl Process {
         let mut process = Self {
             child,
             logs,
+            seen: String::new(),
             listening: Value::Null,
         };
         process.listening = process.wait_for_log("listening").await;
@@ -73,6 +89,7 @@ impl Process {
         loop {
             let line = timeout(PATIENCE, self.logs.next_line()).await.unwrap();
             let line = line.unwrap().expect("exited early");
+            self.seen += &format!("{line}\n");
             let mut line: Value = serde_json::from_str(&line).unwrap();
             if line["fields"]["message"] == message {
                 return line["fields"].take();
@@ -86,10 +103,10 @@ impl Process {
         assert!(sent.unwrap().success());
     }
 
-    /// Wait for the process to end, and return its exit status and remaining logs.
+    /// Wait for the process to end, and return its exit status and all logs.
     pub async fn finish(mut self) -> (ExitStatus, String) {
         let status = timeout(PATIENCE, self.child.wait()).await.unwrap().unwrap();
-        let mut logs = String::new();
+        let mut logs = self.seen;
         let mut rest = self.logs.into_inner();
         rest.read_to_string(&mut logs).await.unwrap();
         (status, logs)
@@ -127,6 +144,43 @@ service_test! { a_second_signal_skips_the_delay_and_zero_disables_it {
         assert!(logs.contains("draining started"), "{logs}");
     }
 }}
+
+service_test! { every_log_line_names_the_service {
+    let env = [("SERVICE_NAME", "named"), ("SHUTDOWN_DELAY_MS", "0")];
+    let process = Process::start_service(&env).await;
+    reqwest::get(process.url("http_addr") + "/missing").await.unwrap();
+    process.signal("-TERM").await;
+    let (status, logs) = process.finish().await;
+    assert!(status.success(), "{status}: {logs}");
+    let lines = lines_of("named", &logs);
+    for message in [
+        "listening",
+        "request completed",
+        "shutdown delay started",
+        "draining started",
+        "stopped",
+    ] {
+        let line = lines.iter().find(|line| line["fields"]["message"] == message);
+        let line = line.unwrap_or_else(|| panic!("no `{message}` in: {logs}"));
+        assert_eq!(line["span"]["request_id"].is_string(), message == "request completed");
+    }
+}}
+
+#[tokio::test]
+async fn a_failed_start_names_the_service() {
+    let default = Path::new(BINARY).file_name().unwrap().to_str().unwrap();
+    for (name, logged) in [("named", "named"), ("hunter2 hunter2", default)] {
+        let env = [("SERVICE_NAME", name), ("HTTP_ADDR", "nowhere")];
+        let logs = fails_to_start(command(&env)).await;
+        let lines = lines_of(logged, &logs);
+        assert_eq!(lines.len(), 1, "{logs}");
+        assert_eq!(lines[0]["fields"]["message"], "exiting");
+        assert!(logs.contains("HTTP_ADDR must be"), "{logs}");
+        let invalid = logs.contains("SERVICE_NAME must be");
+        assert_eq!(invalid, name != logged, "{logs}");
+        assert!(!logs.contains("hunter2"), "{logs}");
+    }
+}
 
 service_test! { an_address_in_use_stops_the_process {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

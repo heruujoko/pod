@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use pod_core::telemetry;
 use service::{
-    config::{Config, ServerConfig},
+    config::{self, Config, ServerConfig},
     transport::{App, Listeners},
 };
 use std::{process::ExitCode, time::Duration};
@@ -34,7 +34,8 @@ enum Mode {
 
 fn main() -> ExitCode {
     let args = Args::parse();
-    if let Err(error) = pod_core::logging::init() {
+    let service_name = config::service_name(|name| std::env::var_os(name));
+    if let Err(error) = pod_core::logging::init(&service_name) {
         eprintln!("cannot initialize logging: {error}");
         return ExitCode::FAILURE;
     }
@@ -63,7 +64,7 @@ impl Args {
         // pod:example:start
         if let Mode::MockUpstream = self.mode {
             let server = ServerConfig::from_lookup(env)?;
-            let app = service::mock_upstream::app(&server.service_name);
+            let app = service::mock_upstream::app();
             return serve(server, app, stop).await;
         }
         // pod:example:end
@@ -103,7 +104,6 @@ async fn serve(server: ServerConfig, mut app: App, mut stop: StopSignals) -> Res
         .transpose()
         .context("OTEL_EXPORTER_OTLP_ENDPOINT")?;
     tracing::info!(
-        service = server.service_name,
         http_addr = %listeners.http_addr()?,
         grpc_addr = %listeners.grpc_addr()?,
         "listening"

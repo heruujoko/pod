@@ -37,8 +37,8 @@ async fn logs_context_causes_and_all_completion_modes() {
         .with_writer(capture.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    let run_http = RequestLayer::new(TransportKind::Http, "test").layer(service_fn(
-        |req: Request<()>| async move {
+    let run_http =
+        RequestLayer::new(TransportKind::Http).layer(service_fn(|req: Request<()>| async move {
             assert_eq!(
                 req.extensions().get::<RequestMeta>().unwrap().request_id,
                 "req-123"
@@ -46,8 +46,7 @@ async fn logs_context_causes_and_all_completion_modes() {
             tracing::info!("nested event");
             pod_core::logging::log_error(&AppError::internal(io::Error::other("root cause")));
             Ok::<_, Infallible>(Response::new(Full::new(Bytes::new())))
-        },
-    ));
+        }));
     let response = run_http
         .oneshot(
             Request::builder()
@@ -62,7 +61,7 @@ async fn logs_context_causes_and_all_completion_modes() {
     assert_eq!(response.headers()["x-request-id"], "req-123");
     response.into_body().collect().await.unwrap();
     for mode in ["success", "header", "trailer", "drop"] {
-        let service = RequestLayer::new(TransportKind::Grpc, "test").layer(service_fn(
+        let service = RequestLayer::new(TransportKind::Grpc).layer(service_fn(
             move |_req: Request<()>| async move {
                 let mut trailers = HeaderMap::new();
                 trailers.insert(
@@ -128,11 +127,10 @@ async fn dropping_pending_handler_logs_one_cancellation() {
         .with_writer(capture.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    let service = RequestLayer::new(TransportKind::Http, "test").layer(service_fn(
-        |_req: Request<()>| async move {
+    let service =
+        RequestLayer::new(TransportKind::Http).layer(service_fn(|_req: Request<()>| async move {
             std::future::pending::<Result<Response<Full<Bytes>>, Infallible>>().await
-        },
-    ));
+        }));
     let mut future = Box::pin(service.oneshot(Request::new(())));
     assert!(futures_util::poll!(future.as_mut()).is_pending());
     drop(future);
@@ -158,12 +156,11 @@ async fn handler_records_route_template_on_json_request_span() {
         .with_writer(capture.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    let service = RequestLayer::new(TransportKind::Http, "test").layer(service_fn(
-        |_req: Request<()>| async move {
+    let service =
+        RequestLayer::new(TransportKind::Http).layer(service_fn(|_req: Request<()>| async move {
             pod_core::record_http_operation("GET /v1/greetings/{name}");
             Ok::<_, Infallible>(Response::new(Full::new(Bytes::new())))
-        },
-    ));
+        }));
     service
         .oneshot(
             Request::builder()

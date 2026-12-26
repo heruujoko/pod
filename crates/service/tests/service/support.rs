@@ -28,9 +28,9 @@ impl Upstream for NoUpstream {
     }
 }
 
-/// The service named `echo`, with no readiness checks.
+/// The Echo service with no readiness checks.
 pub fn app(upstream: impl Upstream) -> App {
-    service::add_echo(App::builder("echo"), Arc::new(upstream)).build()
+    service::add_echo(App::builder(), Arc::new(upstream)).build()
 }
 
 /// An app serving on loopback ports.

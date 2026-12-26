@@ -234,7 +234,7 @@ run step 2, and extend the existing controller and service; there is nothing to 
 
    #[tokio::test]
    async fn greets_over_both_transports() {
-       let app = service::add_greeting(App::builder("test")).build();
+       let app = service::add_greeting(App::builder()).build();
        let server = Running::start(app).await;
        let response = reqwest::Client::new()
            .post(format!("{}/v1/greetings", server.http))

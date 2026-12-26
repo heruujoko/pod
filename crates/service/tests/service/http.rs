@@ -159,7 +159,7 @@ fn app_checks(checks: Vec<Check>) -> App {
         .into_iter()
         .map(|check| Arc::new(check) as Arc<dyn HealthCheck>)
         .collect();
-    App::builder("test").health_checks(checks).build()
+    App::builder().health_checks(checks).build()
 }
 
 #[tokio::test]
@@ -215,7 +215,7 @@ async fn readiness_checks_run_concurrently() {
 
 #[tokio::test]
 async fn shutdown_ends_readiness_but_not_liveness() {
-    let app = App::builder("test").build();
+    let app = App::builder().build();
     app.shutdown.cancel();
     let (status, _, body) = send(&app, request(Method::GET, "/readyz")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
@@ -245,9 +245,7 @@ async fn shutdown_during_readiness_check_returns_unavailable() {
         entered: tokio::sync::Semaphore::new(0),
         release: tokio::sync::Semaphore::new(0),
     });
-    let app = App::builder("test")
-        .health_checks(vec![check.clone()])
-        .build();
+    let app = App::builder().health_checks(vec![check.clone()]).build();
     let router = app.http.clone();
     let task = tokio::spawn(async move {
         router
@@ -276,7 +274,7 @@ async fn contracts_cannot_bind_the_paths_of_the_probes() {
     assert_eq!(source.matches(".route(").count(), served.len());
     assert_eq!(served, pod_cli::proto::PROBE_PATHS);
 
-    let app = App::builder("test").build();
+    let app = App::builder().build();
     for path in pod_cli::proto::PROBE_PATHS {
         let (status, ..) = send(&app, request(Method::GET, path)).await;
         assert_eq!(status, 200, "{path}");
