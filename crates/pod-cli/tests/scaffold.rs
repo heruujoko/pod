@@ -184,6 +184,8 @@ fn both_orders_give_equal_results() {
     );
 
     assert!(run(one.path(), &["attach", "postgres"]).contains("scripts/check.sh"));
+    let manifest = fs::read_to_string(one.path().join(MANIFEST)).unwrap();
+    assert!(!manifest.contains("chrono"), "chrono is unmaintained");
     assert_eq!(
         list(one.path()),
         "postgres  attached\nredis     not attached\n"

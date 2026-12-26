@@ -147,6 +147,8 @@ dependency is added: `Greet` counts visits and welcomes people who return.
 
 4. Implement it. Add `pub mod visits;` to `crates/service/src/persistence/mod.rs` and create
    `crates/service/src/persistence/visits.rs`. Pass values with `bind`, never by building the SQL text.
+   For a `timestamptz` column, use `time::OffsetDateTime`, after adding `time = "0.3"` to the
+   dependencies in `crates/service/Cargo.toml`.
 
    ```rust
    use super::postgres::Postgres;
