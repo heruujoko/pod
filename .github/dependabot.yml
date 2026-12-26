@@ -4,11 +4,21 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # From 0.13, reqwest needs its own TLS setup in every process to keep ring, which tonic and the database
+    # crates use. Remove this when they no longer need ring. Updates within 0.12 and security updates still
+    # arrive.
+    ignore:
+      - dependency-name: reqwest
+        update-types: ["version-update:semver-major"] # For Cargo, 0.13 is a major update of 0.12.
     groups:
       # These use each other's types, and the generated code depends on them, so they move together, also to
       # major versions. If `proto check` then fails, run `proto gen` on the branch.
       grpc:
         patterns: ["tonic*", "prost*", "opentelemetry*", "axum"]
+      # pod-cli formats what syn parses with prettyplease, so both need the same major version of syn, and that
+      # needs the same quote and proc-macro2.
+      syn:
+        patterns: ["syn", "prettyplease", "quote", "proc-macro2"]
       minor-and-patch:
         patterns: ["*"]
         update-types: [minor, patch]
